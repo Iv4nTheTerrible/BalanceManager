@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}BalanceManager{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='balance.css') }}">
+</head>
+<body>
+    <header class="site-header">
+        <div class="shell">
+            <h1>BalanceManager</h1>
+        </div>
+    </header>
+    {% block content %}{% endblock %}
+</body>
+</html>

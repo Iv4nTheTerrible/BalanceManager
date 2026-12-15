@@ -1,0 +1,141 @@
+import sqlite3
+from contextlib import asynccontextmanager, closing
+from datetime import date
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+
+from database import (
+    WEB_DATABASE_PATH,
+    connect_web_database,
+    get_account_by_id,
+    get_recent_transactions,
+    get_total_balance,
+    get_web_accounts,
+    insert_transaction,
+)
+
+
+ROOT = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=ROOT / "templates")
+MAX_SQLITE_INTEGER = 2**63 - 1
+
+
+class ExpenseFields(BaseModel):
+    account_id: str = ""
+    amount: str = ""
+    date: str = ""
+    description: str = ""
+
+
+def whole_yen(text):
+    text = text.strip()
+    negative = text.startswith("-")
+    digits = text[1:] if negative else text
+    if not digits.isascii() or not digits.isdecimal():
+        return None
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > 19:
+        return None
+    number = int(digits)
+    number = -number if negative else number
+    return number if -MAX_SQLITE_INTEGER - 1 <= number <= MAX_SQLITE_INTEGER else None
+
+
+def positive_integer(text):
+    number = whole_yen(text)
+    return number if number is not None and number > 0 else None
+
+
+def save_expense(connection, fields):
+    account_id = positive_integer(fields.account_id)
+    amount = positive_integer(fields.amount)
+    errors = {}
+    if amount is None:
+        errors["amount"] = "Enter a positive whole-yen amount."
+    try:
+        parsed_date = date.fromisoformat(fields.date).isoformat()
+        if parsed_date != fields.date:
+            raise ValueError
+    except ValueError:
+        errors["date"] = "Enter a valid date."
+    if account_id is None or get_account_by_id(connection, account_id) is None:
+        errors["account_id"] = "Choose an existing account."
+    if errors:
+        return errors
+
+    try:
+        insert_transaction(connection, "expense", amount, fields.description.strip(), parsed_date, account_id)
+    except sqlite3.IntegrityError:
+        if get_account_by_id(connection, account_id) is None:
+            errors["account_id"] = "Choose an existing account."
+        else:
+            errors["amount"] = "This expense would put the account balance outside the supported range."
+    return errors
+
+
+def create_app(database_path=WEB_DATABASE_PATH):
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            with closing(connect_web_database(database_path)):
+                pass
+        except (sqlite3.Error, ValueError) as error:
+            raise RuntimeError(
+                f"Could not open the BalanceManager web database at {database_path}. "
+                "Set it up with python -m database --init-web --cash 5000 "
+                "using your starting cash in whole yen."
+            ) from error
+        yield
+
+    app = FastAPI(title="BalanceManager", lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+    def render_page(request, connection, values, errors=None, status_code=200):
+        connection.execute("BEGIN")
+        balance = get_total_balance(connection)
+        accounts = get_web_accounts(connection)
+        transactions = get_recent_transactions(connection)
+        return templates.TemplateResponse(
+            request=request,
+            name="balance.html",
+            context={
+                "balance": balance,
+                "accounts": accounts,
+                "transactions": transactions,
+                "values": values,
+                "errors": errors or {},
+            },
+            status_code=status_code,
+        )
+
+    @app.get("/", response_class=HTMLResponse)
+    def dashboard(request: Request):
+        values = {"account_id": "", "amount": "", "description": "", "date": date.today().isoformat()}
+        with closing(connect_web_database(database_path)) as connection:
+            return render_page(request, connection, values)
+
+    @app.post("/expenses", response_class=HTMLResponse)
+    def add_expense(
+        request: Request,
+        account_id: Annotated[str, Form()] = "",
+        amount: Annotated[str, Form()] = "",
+        expense_date: Annotated[str, Form(alias="date")] = "",
+        description: Annotated[str, Form()] = "",
+    ):
+        fields = ExpenseFields(account_id=account_id, amount=amount, date=expense_date, description=description)
+        with closing(connect_web_database(database_path)) as connection:
+            errors = save_expense(connection, fields)
+            if errors:
+                return render_page(request, connection, fields.model_dump(), errors, status_code=422)
+
+        return RedirectResponse(url=request.url_for("dashboard"), status_code=303)
+
+    return app
+
+
+app = create_app()

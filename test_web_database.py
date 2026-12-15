@@ -15,9 +15,7 @@ class WebDatabaseTests(unittest.TestCase):
         self.assertTrue(database.initialize_web_database(5000, self.path))
         self.connection = database.connect_web_database(self.path)
         self.addCleanup(self.connection.close)
-        self.cash, self.record_only = (
-            account[0] for account in database.get_web_accounts(self.connection)
-        )
+        self.cash = database.get_web_accounts(self.connection)[0][0]
 
     def add_expense(self, account, amount=1000):
         return database.insert_transaction(
@@ -27,26 +25,29 @@ class WebDatabaseTests(unittest.TestCase):
     def test_expense_balances_and_setup_retry(self):
         cash_id = self.add_expense(self.cash)
         self.assertEqual(database.get_total_balance(self.connection), 4000)
-        record_id = self.add_expense(self.record_only)
-        self.assertEqual(database.get_total_balance(self.connection), 4000)
-
         self.assertFalse(database.initialize_web_database(2000, self.path))
         with closing(database.connect_web_database(self.path)) as reopened:
             self.assertEqual(database.get_total_balance(reopened), 4000)
             recent = database.get_recent_transactions(reopened)
             self.assertEqual(
                 [(row[0], row[6]) for row in recent],
-                [(record_id, "Payments for others"), (cash_id, "Cash")],
+                [(cash_id, "Cash")],
             )
             self.assertEqual(database.get_web_accounts(reopened), [
                 (self.cash, "Cash", 4000, "personal"),
-                (self.record_only, "Payments for others", 0, "record_only"),
             ])
 
     def test_recent_transactions_limit(self):
-        ids = [self.add_expense(self.record_only) for _ in range(12)]
+        ids = [self.add_expense(self.cash) for _ in range(12)]
+        ids.append(database.insert_transaction(
+            self.connection, "for_others", 200, "Older payment added today", "2000-01-01"
+        ))
         recent = database.get_recent_transactions(self.connection)
         self.assertEqual([row[0] for row in recent], list(reversed(ids[-10:])))
+        self.assertEqual(recent[0][4], "2000-01-01")
+        database.delete_transaction_by_id(self.connection, ids[-1])
+        recent = database.get_recent_transactions(self.connection)
+        self.assertEqual([row[0] for row in recent], list(reversed(ids[-11:-1])))
 
     def test_failed_balance_update_rolls_back_insert(self):
         with self.assertRaises(sqlite3.IntegrityError):
@@ -64,7 +65,7 @@ class WebDatabaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             database.delete_account(self.connection, self.cash)
         with self.assertRaises(sqlite3.IntegrityError):
-            database.update_account_field(self.connection, self.record_only, "balance", 1)
+            database.insert_transaction(self.connection, "for_others", 100, "Lunch", "2026-12-12", self.cash)
         saved = database.get_transaction_by_id(self.connection, transaction_id)
         self.assertEqual(saved[5], self.cash)
         self.assertEqual(database.get_total_balance(self.connection), 4000)
@@ -81,17 +82,17 @@ class WebDatabaseTests(unittest.TestCase):
         self.assertEqual((saved[2], saved[5]), (1500, self.cash))
         self.assertEqual(database.get_total_balance(self.connection), 3500)
 
-        edit(self.connection, transaction_id, "account_id", self.record_only)
-        self.assertEqual(database.get_total_balance(self.connection), 5000)
+        database.insert_account(self.connection, "Bank", 2000)
+        bank = database.get_web_accounts(self.connection)[-1][0]
+        edit(self.connection, transaction_id, "account_id", bank)
+        self.assertEqual(database.get_account_by_id(self.connection, self.cash)[2], 5000)
+        self.assertEqual(database.get_account_by_id(self.connection, bank)[2], 500)
         edit(self.connection, transaction_id, "amount", 750)
-        self.assertEqual(database.get_total_balance(self.connection), 5000)
+        self.assertEqual(database.get_total_balance(self.connection), 6250)
         edit(self.connection, transaction_id, "account_id", self.cash)
-        self.assertEqual(database.get_total_balance(self.connection), 4250)
+        self.assertEqual(database.get_account_by_id(self.connection, self.cash)[2], 4250)
         self.assertTrue(database.delete_transaction_by_id(self.connection, transaction_id))
-        self.assertEqual(database.get_total_balance(self.connection), 5000)
-        record_id = self.add_expense(self.record_only)
-        self.assertTrue(database.delete_transaction_by_id(self.connection, record_id))
-        self.assertEqual(database.get_total_balance(self.connection), 5000)
+        self.assertEqual(database.get_total_balance(self.connection), 7000)
 
     def test_web_setup_refuses_a_legacy_database(self):
         legacy_path = self.path.with_name("legacy.db")
@@ -101,17 +102,48 @@ class WebDatabaseTests(unittest.TestCase):
                 database.initialize_web_database(5000, legacy_path)
             self.assertEqual(database.get_accounts(legacy), [(1, "Legacy cash", 90)])
 
-    def test_version_two_migration_keeps_existing_transactions_and_balances(self):
-        transaction_id = self.add_expense(self.cash)
-        with self.connection:
-            self.connection.execute("ALTER TABLE transactions DROP COLUMN deleted_at")
-            self.connection.execute("PRAGMA user_version = 2")
-        with closing(database.connect_web_database(self.path)) as reopened:
-            self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 3)
-            self.assertEqual(database.get_total_balance(reopened), 4000)
-            self.assertEqual(database.get_recent_transactions(reopened)[0][0], transaction_id)
-            self.assertEqual(database.get_transactions(reopened, deleted=True), [])
-        self.assertFalse(database.initialize_web_database(100, self.path))
+    def test_migration_preserves_balances_transactions_trash_and_next_id(self):
+        for version in (2, 3):
+            with self.subTest(version=version):
+                old_path = self.path.with_name(f"version-{version}.db")
+                with closing(sqlite3.connect(old_path)) as old, old:
+                    old.executescript("""
+                        CREATE TABLE accounts (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+                            balance INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'personal'
+                        );
+                        CREATE TABLE transactions (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL,
+                            amount INTEGER NOT NULL, description TEXT NOT NULL, date TEXT NOT NULL,
+                            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT
+                        );
+                        INSERT INTO accounts VALUES (1, 'Cash', 4000, 'personal');
+                        INSERT INTO accounts VALUES (2, 'Payments for others', 0, 'record_only');
+                        INSERT INTO transactions VALUES (1, 'expense', 1000, 'Lunch', '2026-12-12', 1);
+                        INSERT INTO transactions VALUES (3, 'expense', 600, 'For Sam', '2026-12-12', 2);
+                        INSERT INTO transactions VALUES (4, 'income', 200, 'For Lee', '2026-12-11', 2);
+                        UPDATE sqlite_sequence SET seq = 9 WHERE name = 'transactions';
+                        """)
+                    if version == 3:
+                        old.execute("ALTER TABLE transactions ADD COLUMN deleted_at TEXT")
+                        old.execute("UPDATE transactions SET deleted_at = '2026-12-14' WHERE id = 4")
+                    old.execute(f"PRAGMA user_version = {version}")
+
+                with closing(database.connect_web_database(old_path)) as reopened:
+                    self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 4)
+                    self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
+                    self.assertEqual(database.get_web_accounts(reopened), [(1, "Cash", 4000, "personal")])
+                    self.assertIsNone(database.get_account_by_id(reopened, 2))
+                    expected_ids = [3, 1] if version == 3 else [4, 3, 1]
+                    self.assertEqual([row[0] for row in database.get_recent_transactions(reopened)], expected_ids)
+                    for info in ((3, "For Sam", False), (4, "For Lee", version == 3)):
+                        transaction_id, label, deleted = info
+                        row = database.get_transaction_by_id(reopened, transaction_id, deleted=deleted)
+                        self.assertEqual((row[1], row[3], row[5]), ("for_others", label, None))
+                    self.assertEqual(database.get_total_balance(reopened), 4000)
+                    new_id = database.insert_transaction(reopened, "for_others", 100, "Later", "2026-12-15")
+                    self.assertEqual(new_id, 10)
+                self.assertFalse(database.initialize_web_database(100, old_path))
 
     def test_trash_persists_and_restoring_only_reapplies_balance_once(self):
         transaction_id = self.add_expense(self.cash)

@@ -2,7 +2,7 @@ import sqlite3
 from contextlib import asynccontextmanager, closing
 from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, Form, HTTPException, Path as PathParam, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -34,11 +34,15 @@ MAX_SQLITE_INTEGER = 2**63 - 1
 TransactionId = Annotated[int, PathParam(ge=1, le=MAX_SQLITE_INTEGER)]
 
 
-class ExpenseFields(BaseModel):
-    account_id: str = ""
+class TransactionFields(BaseModel):
+    account_id: str | None = None
     amount: str = ""
     date: str = ""
     description: str = ""
+
+
+class NewTransactionFields(TransactionFields):
+    kind: Literal["income", "expense", "for_others"]
 
 
 class AccountFields(BaseModel):
@@ -65,13 +69,15 @@ def positive_integer(text):
     return number if number is not None and number > 0 else None
 
 
-def save_transaction(connection, fields, transaction_id=None):
+def save_transaction(connection, fields, transaction_id=None, *, kind="expense"):
     original = None
     if transaction_id is not None:
         original = get_transaction_by_id(connection, transaction_id)
         if original is None:
             raise HTTPException(404, "This transaction is no longer available.")
-    account_id = positive_integer(fields.account_id)
+        kind = original[1]
+    account_text = fields.account_id or ""
+    account_id = None if kind == "for_others" else positive_integer(account_text)
     amount = positive_integer(fields.amount)
     errors = {}
     if amount is None:
@@ -83,7 +89,10 @@ def save_transaction(connection, fields, transaction_id=None):
                 raise ValueError
         except ValueError:
             errors["date"] = "Enter a valid date."
-    if account_id is None or get_account_by_id(connection, account_id) is None:
+    if kind == "for_others":
+        if account_text.strip():
+            errors["account_id"] = "A payment for others does not use an account."
+    elif account_id is None or get_account_by_id(connection, account_id) is None:
         errors["account_id"] = "Choose an existing account."
     if errors:
         return errors
@@ -91,11 +100,11 @@ def save_transaction(connection, fields, transaction_id=None):
     try:
         values = (amount, fields.description.strip(), parsed_date, account_id)
         if original is None:
-            insert_transaction(connection, "expense", *values)
-        elif not update_transaction(connection, transaction_id, original[1], *values):
+            insert_transaction(connection, kind, *values)
+        elif not update_transaction(connection, transaction_id, kind, *values):
             raise HTTPException(404, "This transaction is no longer available.")
     except sqlite3.IntegrityError:
-        if get_account_by_id(connection, account_id) is None:
+        if account_id is not None and get_account_by_id(connection, account_id) is None:
             errors["account_id"] = "Choose an existing account."
         else:
             errors["amount"] = "This change would put an account balance outside the supported range."
@@ -125,7 +134,8 @@ def transaction_json(transaction):
     return {
         "id": str(transaction_id), "kind": kind, "amount": str(amount),
         "description": description, "date": date_text,
-        "account_id": str(account_id), "account_name": account_name,
+        "account_id": str(account_id) if account_id is not None else None,
+        "account_name": account_name,
     }
 
 
@@ -173,14 +183,21 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/expenses", status_code=204)
-    def add_expense_data(fields: ExpenseFields):
+    def add_expense_data(fields: TransactionFields):
         with closing(connect_web_database(database_path)) as connection:
             errors = save_transaction(connection, fields)
         if errors:
             return JSONResponse({"errors": errors}, status_code=422)
 
+    @app.post("/api/transactions", status_code=204)
+    def add_transaction_data(fields: NewTransactionFields):
+        with closing(connect_web_database(database_path)) as connection:
+            errors = save_transaction(connection, fields, kind=fields.kind)
+        if errors:
+            return JSONResponse({"errors": errors}, status_code=422)
+
     @app.put("/api/transactions/{transaction_id}", status_code=204)
-    def edit_transaction_data(transaction_id: TransactionId, fields: ExpenseFields):
+    def edit_transaction_data(transaction_id: TransactionId, fields: TransactionFields):
         with closing(connect_web_database(database_path)) as connection:
             errors = save_transaction(connection, fields, transaction_id)
         if errors:
@@ -242,7 +259,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         expense_date: Annotated[str, Form(alias="date")] = "",
         description: Annotated[str, Form()] = "",
     ):
-        fields = ExpenseFields(account_id=account_id, amount=amount, date=expense_date, description=description)
+        fields = TransactionFields(account_id=account_id, amount=amount, date=expense_date, description=description)
         with closing(connect_web_database(database_path)) as connection:
             errors = save_transaction(connection, fields)
             if errors:

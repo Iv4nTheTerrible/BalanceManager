@@ -6,36 +6,44 @@ class Account {
   Account(Map<String, dynamic> data)
     : id = data['id'] as String,
       name = data['name'] as String,
-      balance = data['balance'] as String,
-      recordOnly = data['kind'] == 'record_only';
+      balance = data['balance'] as String;
 
   final String id;
   final String name;
   final String balance;
-  final bool recordOnly;
-
-  String get label => recordOnly ? '$name (record only)' : name;
 }
 
 class Transaction {
   Transaction(Map<String, dynamic> data)
     : id = data['id'] as String,
-      accountId = data['account_id'] as String,
+      accountId = data['account_id'] as String?,
       description = data['description'] as String,
-      account = data['account_name'] as String,
+      account = data['account_name'] as String?,
       date = data['date'] as String,
       amount = data['amount'] as String,
-      expense = data['kind'] == 'expense';
+      kind = data['kind'] as String;
 
   final String id;
-  final String accountId;
+  final String? accountId;
   final String description;
-  final String account;
+  final String? account;
   final String date;
   final String amount;
-  final bool expense;
-  String get label =>
-      description.isEmpty ? (expense ? 'Expense' : 'Income') : description;
+  final String kind;
+
+  bool get forOthers => kind == 'for_others';
+  String get typeLabel => switch (kind) {
+    'expense' => 'Out',
+    'income' => 'In',
+    _ => 'For others',
+  };
+  String get label => description.isEmpty ? typeLabel : description;
+  String get signedAmount =>
+      '${kind == 'expense'
+          ? '−'
+          : kind == 'income'
+          ? '+'
+          : ''}${yen(amount)}';
 }
 
 class Ledger {

@@ -104,7 +104,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
           builder: (dialogContext) => AlertDialog(
             title: const Text('Delete transaction?'),
             content: Text(
-              'Move “${transaction.label}” to Trash and reverse its balance change?',
+              transaction.forOthers
+                  ? 'Move “${transaction.label}” to Trash?'
+                  : 'Move “${transaction.label}” to Trash and reverse its balance change?',
             ),
             actions: [
               TextButton(
@@ -431,11 +433,7 @@ class AccountList extends StatelessWidget {
         : Column(
             children: [
               for (final account in accounts)
-                LedgerRow(
-                  account.name,
-                  account.recordOnly ? 'Record only' : '',
-                  yen(account.balance),
-                ),
+                LedgerRow(account.name, '', yen(account.balance)),
             ],
           ),
   );
@@ -465,8 +463,8 @@ class TransactionList extends StatelessWidget {
               for (final transaction in transactions)
                 LedgerRow(
                   transaction.label,
-                  '${transaction.account} · ${transaction.date}',
-                  '${transaction.expense ? '−' : '+'}${yen(transaction.amount)}',
+                  '${transaction.account ?? transaction.typeLabel} · ${transaction.date}',
+                  transaction.signedAmount,
                   action: showTrash
                       ? TextButton(
                           onPressed: () =>
@@ -584,9 +582,11 @@ class _EntryFormState extends State<EntryForm> {
     text: widget.transaction?.description,
   );
   late String? account = widget.transaction?.accountId;
+  String kind = 'expense';
   String? message;
   bool saving = false;
   Map<String, String> errors = {};
+  bool get forOthers => widget.transaction?.forOthers ?? kind == 'for_others';
 
   @override
   void dispose() {
@@ -613,14 +613,14 @@ class _EntryFormState extends State<EntryForm> {
         });
       } else {
         final fields = {
-          'account_id': account ?? '',
+          if (!forOthers) 'account_id': account ?? '',
           'amount': amount.text,
           'date': date.text,
           'description': description.text,
         };
         final transaction = widget.transaction;
         if (transaction == null) {
-          await widget.api.save('expenses', fields);
+          await widget.api.save('transactions', {...fields, 'kind': kind});
         } else {
           await widget.api.update(
             'PUT',
@@ -645,6 +645,14 @@ class _EntryFormState extends State<EntryForm> {
       return;
     } finally {
       if (mounted) setState(() => saving = false);
+    }
+    if (mounted &&
+        !widget.accountMode &&
+        widget.transaction == null &&
+        forOthers) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Payment recorded in Transactions.')),
+      );
     }
     onSaved();
   }
@@ -672,107 +680,121 @@ class _EntryFormState extends State<EntryForm> {
   Widget build(BuildContext context) {
     final isAccount = widget.accountMode;
     final editing = widget.transaction != null;
+    final addingTransaction = !isAccount && !editing;
     final form = Panel(
       title: editing
           ? 'Edit transaction'
-          : (isAccount ? 'Add account' : 'Add expense'),
-      child: !isAccount && widget.data.accounts.isEmpty
-          ? const Text('An account is needed to add an expense.')
-          : AutofillGroup(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 16,
-                children: [
-                  if (isAccount)
-                    TextField(
-                      controller: name,
-                      enabled: !saving,
-                      decoration: InputDecoration(
-                        labelText: 'Account name',
-                        errorText: errors['name'],
-                      ),
-                    )
-                  else
-                    DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue: account,
-                      items: [
-                        for (final choice in widget.data.accounts)
-                          DropdownMenuItem(
-                            value: choice.id,
-                            child: Text(
-                              choice.label,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: saving
-                          ? null
-                          : (value) => setState(() => account = value),
-                      decoration: InputDecoration(
-                        labelText: 'Account',
-                        errorText: errors['account_id'],
-                      ),
-                    ),
-                  TextField(
-                    controller: amount,
-                    enabled: !saving,
-                    keyboardType: TextInputType.numberWithOptions(
-                      signed: isAccount,
-                    ),
-                    onSubmitted: (_) => save(),
-                    decoration: InputDecoration(
-                      labelText: isAccount
-                          ? 'Starting balance (¥)'
-                          : 'Amount (¥)',
-                      errorText: errors[isAccount ? 'balance' : 'amount'],
-                    ),
-                  ),
-                  if (!isAccount) ...[
-                    TextField(
-                      controller: date,
-                      enabled: !saving,
-                      decoration: InputDecoration(
-                        labelText: 'Date (YYYY-MM-DD)',
-                        errorText: errors['date'],
-                        suffixIcon: IconButton(
-                          tooltip: 'Choose date',
-                          onPressed: saving ? null : pickDate,
-                          icon: const Icon(Icons.calendar_today_outlined),
-                        ),
-                      ),
-                    ),
-                    TextField(
-                      controller: description,
-                      enabled: !saving,
-                      onSubmitted: (_) => save(),
-                      decoration: const InputDecoration(
-                        labelText: 'Description (optional)',
-                      ),
+          : (isAccount ? 'Add account' : 'Add transaction'),
+      child: AutofillGroup(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 16,
+          children: [
+            if (addingTransaction)
+              Semantics(
+                label: 'Transaction type',
+                container: true,
+                child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 'income', label: Text('In')),
+                    ButtonSegment(value: 'expense', label: Text('Out')),
+                    ButtonSegment(
+                      value: 'for_others',
+                      label: Text('For others'),
                     ),
                   ],
-                  if (message != null)
-                    Semantics(liveRegion: true, child: Text(message!)),
-                  FilledButton(
-                    onPressed: saving ? null : save,
-                    child: Text(
-                      saving
-                          ? 'Saving…'
-                          : (editing
-                                ? 'Save changes'
-                                : (isAccount
-                                      ? 'Save account'
-                                      : 'Save expense')),
-                    ),
-                  ),
-                  if (widget.onCancel != null)
-                    TextButton(
-                      onPressed: saving ? null : widget.onCancel,
-                      child: const Text('Cancel'),
+                  selected: {kind},
+                  onSelectionChanged: saving
+                      ? null
+                      : (selection) => setState(() => kind = selection.single),
+                ),
+              ),
+            if (isAccount)
+              TextField(
+                controller: name,
+                enabled: !saving,
+                decoration: InputDecoration(
+                  labelText: 'Account name',
+                  errorText: errors['name'],
+                ),
+              )
+            else if (!forOthers)
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: account,
+                items: [
+                  for (final choice in widget.data.accounts)
+                    DropdownMenuItem(
+                      value: choice.id,
+                      child: Text(choice.name, overflow: TextOverflow.ellipsis),
                     ),
                 ],
+                onChanged: saving
+                    ? null
+                    : (value) => setState(() => account = value),
+                decoration: InputDecoration(
+                  labelText: 'Account',
+                  errorText: errors['account_id'],
+                ),
+              )
+            else
+              const Text(
+                'Recorded in Transactions without changing your balance.',
+              ),
+            TextField(
+              controller: amount,
+              enabled: !saving,
+              keyboardType: TextInputType.numberWithOptions(signed: isAccount),
+              onSubmitted: (_) => save(),
+              decoration: InputDecoration(
+                labelText: isAccount ? 'Starting balance (¥)' : 'Amount (¥)',
+                errorText: errors[isAccount ? 'balance' : 'amount'],
               ),
             ),
+            if (!isAccount) ...[
+              TextField(
+                controller: date,
+                enabled: !saving,
+                decoration: InputDecoration(
+                  labelText: 'Date (YYYY-MM-DD)',
+                  errorText: errors['date'],
+                  suffixIcon: IconButton(
+                    tooltip: 'Choose date',
+                    onPressed: saving ? null : pickDate,
+                    icon: const Icon(Icons.calendar_today_outlined),
+                  ),
+                ),
+              ),
+              TextField(
+                controller: description,
+                enabled: !saving,
+                onSubmitted: (_) => save(),
+                decoration: const InputDecoration(
+                  labelText: 'Description (optional)',
+                ),
+              ),
+            ],
+            if (message != null)
+              Semantics(liveRegion: true, child: Text(message!)),
+            FilledButton(
+              onPressed: saving ? null : save,
+              child: Text(
+                saving
+                    ? 'Saving…'
+                    : (editing
+                          ? 'Save changes'
+                          : (isAccount ? 'Save account' : 'Save transaction')),
+              ),
+            ),
+            if (widget.onCancel != null)
+              TextButton(
+                onPressed: saving ? null : widget.onCancel,
+                child: const Text('Cancel'),
+              ),
+          ],
+        ),
+      ),
     );
     return editing ? PopScope(canPop: !saving, child: form) : form;
   }

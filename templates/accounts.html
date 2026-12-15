@@ -12,7 +12,6 @@
                     <li>
                         <div>
                             <span class="account-name">{{ name }}</span>
-                            {% if kind == 'record_only' %}<span class="account-kind">Record only</span>{% endif %}
                         </div>
                         <span class="account-balance">{{ '−' if balance < 0 else '' }}¥{{ '{:,}'.format(balance|abs) }}</span>
                     </li>

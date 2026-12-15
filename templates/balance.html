@@ -19,7 +19,7 @@
                             <option value="" {% if not values.account_id %}selected{% endif %}>Choose an account</option>
                             {% for account_id, name, balance, kind in accounts %}
                             <option value="{{ account_id }}" {% if values.account_id == account_id|string %}selected{% endif %}>
-                                {{ name }}{% if kind == 'record_only' %} (record only){% endif %}
+                                {{ name }}
                             </option>
                             {% endfor %}
                         </select>
@@ -60,8 +60,8 @@
                         <tr>
                             <td>{{ date }}</td>
                             <td>{{ description or '—' }}</td>
-                            <td>{{ account_name }}</td>
-                            <td class="transaction-amount">{{ '−' if kind == 'expense' else '+' }}¥{{ '{:,}'.format(amount) }}</td>
+                            <td>{{ 'For others' if kind == 'for_others' else account_name }}</td>
+                            <td class="transaction-amount">{{ '−' if kind == 'expense' else '+' if kind == 'income' else '' }}¥{{ '{:,}'.format(amount) }}</td>
                         </tr>
                     {% endfor %}
                     </tbody>

@@ -23,9 +23,7 @@ class WebPageTests(unittest.TestCase):
         self.path = Path(temporary.name) / "web.db"
         database.initialize_web_database(5000, self.path)
         with closing(database.connect_web_database(self.path)) as connection:
-            self.cash, self.record_only = (
-                account[0] for account in database.get_web_accounts(connection)
-            )
+            self.cash = database.get_web_accounts(connection)[0][0]
         self.client = TestClient(create_app(self.path, flutter_directory=None))
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
@@ -40,10 +38,10 @@ class WebPageTests(unittest.TestCase):
         self.assertIn("¥5,000", response.text)
         self.assertIn("No transactions yet.", response.text)
         self.assertIn(f'value="{date.today().isoformat()}"', response.text)
-        self.assertIn("Payments for others (record only)", response.text)
+        self.assertNotIn("Payments for others", response.text)
         self.assertEqual(self.client.get("/static/balance.css").status_code, 200)
 
-    def test_saves_and_refreshes_both_account_types(self):
+    def test_classic_dashboard_saves_and_refreshes_an_expense(self):
         cash = self.expense(description="Lunch")
         self.assertEqual(cash.status_code, 303)
         response = self.client.get(cash.headers["Location"])
@@ -51,14 +49,10 @@ class WebPageTests(unittest.TestCase):
         self.assertIn("Lunch", response.text)
         self.assertIn("−¥1,000", response.text)
 
-        record = self.expense(account_id=str(self.record_only), description="Paid for Sam")
-        self.assertEqual(record.status_code, 303)
-        for _ in range(2):
-            response = self.client.get(record.headers["Location"])
-            self.assertIn("¥4,000", response.text)
-            self.assertIn("Paid for Sam", response.text)
+        refreshed = self.client.get(cash.headers["Location"])
+        self.assertIn("¥4,000", refreshed.text)
         with closing(database.connect_web_database(self.path)) as connection:
-            self.assertEqual(len(database.get_recent_transactions(connection)), 2)
+            self.assertEqual(len(database.get_recent_transactions(connection)), 1)
 
     def test_invalid_input_stays_on_form_without_saving(self):
         for override in (
@@ -85,7 +79,7 @@ class WebPageTests(unittest.TestCase):
     def test_creates_account_and_includes_its_balance_in_dashboard(self):
         page = self.client.get("/accounts")
         self.assertIn("¥5,000", page.text)
-        self.assertIn("Record only", page.text)
+        self.assertNotIn("Payments for others", page.text)
         saved = self.client.post(
             "/accounts", data={"name": "My bank", "balance": "7500"}, follow_redirects=False
         )
@@ -115,7 +109,7 @@ class WebPageTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
                 self.assertIn(message, response.text)
         with closing(database.connect_web_database(self.path)) as connection:
-            self.assertEqual(len(database.get_web_accounts(connection)), 2)
+            self.assertEqual(len(database.get_web_accounts(connection)), 1)
 
     def test_starting_balance_accepts_zero_and_negative_whole_yen(self):
         for name, balance in (("Wallet", "0"), ("Overdrawn bank", "-200")):
@@ -132,15 +126,14 @@ class WebPageTests(unittest.TestCase):
         data = self.client.get("/api/dashboard").json()
         self.assertEqual(data["balance"], "12500")
         bank = next(account for account in data["accounts"] if account["name"] == "Bank")
-        for account_id in (bank["id"], str(self.record_only)):
-            response = self.client.post("/api/expenses", json={
-                "account_id": account_id, "amount": "1000", "date": "2026-12-01", "description": "Lunch",
-            })
-            self.assertEqual(response.status_code, 204)
+        response = self.client.post("/api/expenses", json={
+            "account_id": bank["id"], "amount": "1000", "date": "2026-12-01", "description": "Lunch",
+        })
+        self.assertEqual(response.status_code, 204)
 
         dashboard = self.client.get("/api/dashboard")
         self.assertEqual(dashboard.json()["balance"], "11500")
-        self.assertEqual(len(dashboard.json()["transactions"]), 2)
+        self.assertEqual(len(dashboard.json()["transactions"]), 1)
         self.assertIn("¥11,500", self.client.get("/classic").text)
         invalid = self.client.post("/api/expenses", json={"amount": "2.50"})
         self.assertEqual(invalid.status_code, 422)
@@ -168,9 +161,13 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(dashboard["balance"], "3500")
         self.assertEqual(dashboard["transactions"][0]["description"], "Dinner")
 
-        response = self.client.put(path, json=fields | {"account_id": str(self.record_only)})
+        self.client.post("/api/accounts", json={"name": "Bank", "balance": "0"})
+        bank = self.client.get("/api/dashboard").json()["accounts"][-1]["id"]
+        response = self.client.put(path, json=fields | {"account_id": bank})
         self.assertEqual(response.status_code, 204)
-        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "5000")
+        moved = self.client.get("/api/dashboard").json()
+        self.assertEqual(moved["balance"], "3500")
+        self.assertEqual(moved["transactions"][0]["account_id"], bank)
         self.client.put(path, json=fields | {"account_id": str(self.cash)})
         self.assertEqual(self.client.delete(path).status_code, 204)
         dashboard = self.client.get("/api/dashboard?history=true").json()
@@ -193,3 +190,51 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(len(recent), 10)
         self.assertEqual(len(history), 11)
         self.assertEqual(history[-1]["description"], "0")
+
+    def test_flutter_adds_in_and_out_transactions(self):
+        fields = {"account_id": str(self.cash), "amount": "600", "date": "2026-12-02"}
+        cases = (
+            ("income", self.cash, "5600"),
+            ("expense", self.cash, "5000"),
+        )
+        for kind, account, total in cases:
+            with self.subTest(kind=kind, account=account):
+                response = self.client.post(
+                    "/api/transactions", json=fields | {"kind": kind, "account_id": str(account)}
+                )
+                self.assertEqual(response.status_code, 204)
+                dashboard = self.client.get("/api/dashboard").json()
+                self.assertEqual(dashboard["balance"], total)
+                self.assertEqual(dashboard["transactions"][0]["kind"], kind)
+
+        invalid = self.client.post("/api/transactions", json=fields | {"kind": "transfer"})
+        self.assertEqual(invalid.status_code, 422)
+        dashboard = self.client.get("/api/dashboard").json()
+        self.assertEqual(len(dashboard["transactions"]), 2)
+        self.assertEqual(dashboard["balance"], "5000")
+
+    def test_payment_for_others_appears_in_recent_transactions_and_history(self):
+        fields = {"kind": "for_others", "amount": "600", "date": "2026-12-02", "description": "For Sam"}
+        linked = self.client.post("/api/transactions", json=fields | {"account_id": str(self.cash)})
+        self.assertEqual(linked.status_code, 422)
+        saved = self.client.post("/api/transactions", json=fields)
+        self.assertEqual(saved.status_code, 204)
+        dashboard = self.client.get("/api/dashboard").json()
+        self.assertEqual(dashboard["balance"], "5000")
+        self.assertEqual([account["name"] for account in dashboard["accounts"]], ["Cash"])
+        payment = self.client.get("/api/dashboard?history=true").json()["transactions"][0]
+        self.assertEqual((payment["kind"], payment["account_id"], payment["account_name"]), ("for_others", None, None))
+        self.assertEqual(dashboard["transactions"], [payment])
+        classic = self.client.get("/classic").text
+        self.assertIn('>¥600</td>', classic)
+        self.assertIn('>For others</td>', classic)
+
+        path = f'/api/transactions/{payment["id"]}'
+        edited = self.client.put(path, json=fields | {"amount": "800", "account_id": None})
+        self.assertEqual(edited.status_code, 204)
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        trashed = self.client.get("/api/dashboard?history=true&deleted=true").json()
+        self.assertEqual(trashed["transactions"][0]["amount"], "800")
+        self.assertEqual(trashed["balance"], "5000")
+        self.assertEqual(self.client.post(f"{path}/restore").status_code, 204)
+        self.assertEqual(self.client.get("/api/dashboard?history=true").json()["balance"], "5000")

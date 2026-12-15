@@ -4,15 +4,56 @@ from pathlib import Path
 
 
 WEB_DATABASE_PATH = Path(__file__).with_name("balance_manager_v2.db")
-WEB_SCHEMA_VERSION = 3
+WEB_SCHEMA_VERSION = 4
 
 
 def _web_schema_version(connection):
     return connection.execute("PRAGMA user_version").fetchone()[0]
 
 
-def _add_transaction_trash(connection):
-    connection.execute("ALTER TABLE transactions ADD COLUMN deleted_at TEXT")
+def _create_web_transactions(connection, table="transactions"):
+    connection.execute(f"""
+        CREATE TABLE {table} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            type TEXT NOT NULL CHECK (type IN ('income', 'expense', 'for_others')),
+            amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer' AND amount >= 0),
+            description TEXT NOT NULL,
+            date TEXT NOT NULL,
+            account_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT,
+            deleted_at TEXT,
+            CHECK ((type = 'for_others') = (account_id IS NULL))
+        )
+        """)
+
+
+def _upgrade_web_database(connection, version):
+    if version == 2:
+        connection.execute("ALTER TABLE transactions ADD COLUMN deleted_at TEXT")
+
+    _create_web_transactions(connection, "transactions_new")
+    connection.execute("""
+        INSERT INTO transactions_new (id, type, amount, description, date, account_id, deleted_at)
+        SELECT transactions.id,
+               CASE WHEN accounts.kind = 'record_only' THEN 'for_others' ELSE transactions.type END,
+               transactions.amount, transactions.description, transactions.date,
+               CASE WHEN accounts.kind = 'record_only' THEN NULL ELSE transactions.account_id END,
+               transactions.deleted_at
+        FROM transactions LEFT JOIN accounts ON transactions.account_id = accounts.id
+        """)
+    connection.execute("""
+        UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+            (SELECT seq FROM sqlite_sequence WHERE name = 'transactions'), 0
+        )) WHERE name = 'transactions_new'
+        """)
+    connection.execute("""
+        INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'transactions_new', seq FROM sqlite_sequence
+        WHERE name = 'transactions'
+          AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'transactions_new')
+        """)
+    connection.execute("DROP TABLE transactions")
+    connection.execute("ALTER TABLE transactions_new RENAME TO transactions")
+    connection.execute("DELETE FROM accounts WHERE kind = 'record_only'")
     connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
 
 
@@ -26,8 +67,8 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
         version = _web_schema_version(connection)
-        if version == 2:
-            _add_transaction_trash(connection)
+        if version in (2, 3):
+            _upgrade_web_database(connection, version)
             return False
         if version == WEB_SCHEMA_VERSION:
             return False
@@ -45,21 +86,8 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
                 CHECK (kind = 'personal' OR balance = 0)
             )
             """)
-        connection.execute("""
-            CREATE TABLE transactions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
-                amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer' AND amount >= 0),
-                description TEXT NOT NULL,
-                date TEXT NOT NULL,
-                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
-                deleted_at TEXT
-            )
-            """)
-        connection.executemany(
-            "INSERT INTO accounts (name, balance, kind) VALUES (?, ?, ?)",
-            [("Cash", cash, "personal"), ("Payments for others", 0, "record_only")],
-        )
+        _create_web_transactions(connection)
+        connection.execute("INSERT INTO accounts (name, balance) VALUES ('Cash', ?)", (cash,))
         connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
     return True
 
@@ -71,10 +99,11 @@ def connect_web_database(database_path=WEB_DATABASE_PATH):
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         version = _web_schema_version(connection)
-        if version == 2:
+        if version in (2, 3):
             with _transaction_edit(connection):
-                if _web_schema_version(connection) == 2:
-                    _add_transaction_trash(connection)
+                version = _web_schema_version(connection)
+                if version in (2, 3):
+                    _upgrade_web_database(connection, version)
             version = _web_schema_version(connection)
         if version != WEB_SCHEMA_VERSION:
             raise ValueError("Initialize the web database before opening it.")
@@ -128,6 +157,8 @@ def connect_database(database_path="balance_manager.db"):
 
 
 def transaction_balance_change(transaction_type, amount):
+    if transaction_type == "for_others":
+        return 0
     if transaction_type == "expense":
         return -amount
     return amount
@@ -216,6 +247,7 @@ def get_web_accounts(connection):
     return connection.execute("""
         SELECT id, name, balance, kind
         FROM accounts
+        WHERE kind = 'personal'
         ORDER BY id
         """).fetchall()
 
@@ -515,6 +547,6 @@ if __name__ == "__main__":
     except (ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     if created:
-        print(f"Created {WEB_DATABASE_PATH.name} with Cash and Payments for others.")
+        print(f"Created {WEB_DATABASE_PATH.name} with a Cash account.")
     else:
         print(f"{WEB_DATABASE_PATH.name} is already initialized.")

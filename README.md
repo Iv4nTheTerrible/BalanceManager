@@ -61,7 +61,7 @@ python -m database --init-web --cash 5000
 ```
 
 Replace `5000` with your starting physical cash in whole yen. Setup creates
-`balance_manager_v2.db` with **Cash** and **Payments for others**. Running setup
+`balance_manager_v2.db` with a **Cash** account. Running setup
 again preserves your saved balances and transactions.
 
 With the Flutter SDK on your path, build the browser UI and start FastAPI:
@@ -74,13 +74,19 @@ Pop-Location
 python -m uvicorn web_app:app --host 127.0.0.1
 ```
 
-Open [BalanceManager](http://127.0.0.1:8000) to view the total and add expenses.
-Choose **Payments for others** to record an expense paid with someone else's
-money.
+Open [BalanceManager](http://127.0.0.1:8000) to view the total and add transactions.
+Choose **In** for money received or **Out** for money spent.
+Choose **For others** to log a payment made with someone else's money. It
+appears in **Recent transactions** and **Transactions** and leaves your total unchanged. On startup,
+existing entries from **Payments for others** move to this category.
+
+**Recent transactions** shows the 10 most recently added entries outside Trash,
+ordered by when they were added. The date you enter can be earlier or later
+than the other dates in the list.
 
 Open **Accounts** to see individual balances and add a bank account or wallet
 with its starting balance in whole yen. The new account is available in the
-expense form immediately.
+transaction form immediately.
 
 Use **Transactions** to edit or delete any entry. Deleted entries move to
 **Trash** and their effect on the balance is reversed. Restoring an entry

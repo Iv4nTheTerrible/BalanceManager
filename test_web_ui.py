@@ -237,3 +237,20 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(trashed["balance"], "5000")
         self.assertEqual(self.client.post(f"{path}/restore").status_code, 204)
         self.assertEqual(self.client.get("/api/dashboard?history=true").json()["balance"], "5000")
+
+    def test_permanent_delete_endpoint_accepts_only_trashed_entries(self):
+        self.expense(description="Lunch")
+        dashboard = self.client.get("/api/dashboard").json()
+        self.assertEqual(len(dashboard["accounts"][0]["uuid"]), 36)
+        transaction = dashboard["transactions"][0]
+        path = f'/api/transactions/{transaction["id"]}'
+        self.assertEqual(self.client.delete(f"{path}/permanent").status_code, 404)
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "4000")
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        trashed = self.client.get("/api/dashboard?history=true&deleted=true").json()
+        self.assertEqual(trashed["transactions"][0]["uuid"], transaction["uuid"])
+        self.assertEqual(self.client.delete(f"{path}/permanent").status_code, 204)
+        self.assertEqual(self.client.post(f"{path}/restore").status_code, 404)
+        self.assertEqual(self.client.delete(f"{path}/permanent").status_code, 404)
+        self.assertEqual(self.client.get("/api/dashboard?history=true&deleted=true").json()["transactions"], [])
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "5000")

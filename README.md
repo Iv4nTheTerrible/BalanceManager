@@ -90,7 +90,8 @@ transaction form immediately.
 
 Use **Transactions** to edit or delete any entry. Deleted entries move to
 **Trash** and their effect on the balance is reversed. Restoring an entry
-applies its balance change again.
+applies its balance change again. Choose **Delete permanently** in Trash and
+confirm to erase an entry from the ledger.
 
 On startup, FastAPI gives existing accounts and transactions stable UUIDs and
 infers opening balances from the saved account balances and active transactions.

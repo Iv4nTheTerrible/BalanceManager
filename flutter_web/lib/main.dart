@@ -43,7 +43,7 @@ class LedgerScreen extends StatefulWidget {
 
 enum LedgerView { dashboard, accounts, transactions }
 
-enum TransactionAction { edit, delete, restore }
+enum TransactionAction { edit, delete, restore, permanentlyDelete }
 
 class _LedgerScreenState extends State<LedgerScreen> {
   final api = LedgerApi();
@@ -92,19 +92,27 @@ class _LedgerScreenState extends State<LedgerScreen> {
   }
 
   Future<void> changeDeletion(
-    Transaction transaction, {
-    required bool restore,
-  }) async {
+    Transaction transaction,
+    TransactionAction action,
+  ) async {
     if (changingDeletion) return;
     changingDeletion = true;
+    final restore = action == TransactionAction.restore;
+    final permanent = action == TransactionAction.permanentlyDelete;
     try {
       if (!restore) {
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
-            title: const Text('Delete transaction?'),
+            title: Text(
+              permanent
+                  ? 'Permanently delete this transaction?'
+                  : 'Delete transaction?',
+            ),
             content: Text(
-              transaction.forOthers
+              permanent
+                  ? '${transaction.label} · ${transaction.signedAmount} · ${transaction.date}\n\nThis will erase the entry from Trash.'
+                  : transaction.forOthers
                   ? 'Move “${transaction.label}” to Trash?'
                   : 'Move “${transaction.label}” to Trash and reverse its balance change?',
             ),
@@ -115,7 +123,17 @@ class _LedgerScreenState extends State<LedgerScreen> {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('Delete'),
+                style: permanent
+                    ? FilledButton.styleFrom(
+                        backgroundColor: Theme.of(
+                          dialogContext,
+                        ).colorScheme.error,
+                        foregroundColor: Theme.of(
+                          dialogContext,
+                        ).colorScheme.onError,
+                      )
+                    : null,
+                child: Text(permanent ? 'Delete permanently' : 'Delete'),
               ),
             ],
           ),
@@ -125,11 +143,18 @@ class _LedgerScreenState extends State<LedgerScreen> {
       final path = 'transactions/${transaction.id}';
       await api.update(
         restore ? 'POST' : 'DELETE',
-        restore ? '$path/restore' : path,
+        restore ? '$path/restore' : (permanent ? '$path/permanent' : path),
       );
       reload();
-      notify(restore ? 'Transaction restored.' : 'Transaction moved to Trash.');
+      notify(
+        restore
+            ? 'Transaction restored.'
+            : (permanent
+                  ? 'Transaction permanently deleted.'
+                  : 'Transaction moved to Trash.'),
+      );
     } on SaveError catch (error) {
+      if (permanent) reload();
       notify(
         error.fields['transaction'] ?? 'Could not update the transaction.',
       );
@@ -158,9 +183,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
       case TransactionAction.edit:
         edit(transaction, data);
       case TransactionAction.delete:
-        changeDeletion(transaction, restore: false);
       case TransactionAction.restore:
-        changeDeletion(transaction, restore: true);
+      case TransactionAction.permanentlyDelete:
+        changeDeletion(transaction, action);
     }
   }
 
@@ -465,12 +490,34 @@ class TransactionList extends StatelessWidget {
                   transaction.label,
                   '${transaction.account ?? transaction.typeLabel} · ${transaction.date}',
                   transaction.signedAmount,
-                  action: showTrash
-                      ? TextButton(
-                          onPressed: () =>
-                              onAction(TransactionAction.restore, transaction),
-                          child: const Text('Restore'),
+                  footer: showTrash
+                      ? Wrap(
+                          spacing: 8,
+                          children: [
+                            TextButton(
+                              onPressed: () => onAction(
+                                TransactionAction.restore,
+                                transaction,
+                              ),
+                              child: const Text('Restore'),
+                            ),
+                            TextButton(
+                              onPressed: () => onAction(
+                                TransactionAction.permanentlyDelete,
+                                transaction,
+                              ),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Theme.of(
+                                  context,
+                                ).colorScheme.error,
+                              ),
+                              child: const Text('Delete permanently'),
+                            ),
+                          ],
                         )
+                      : null,
+                  action: showTrash
+                      ? null
                       : PopupMenuButton<TransactionAction>(
                           tooltip: 'Actions for ${transaction.label}',
                           onSelected: (action) => onAction(action, transaction),
@@ -498,12 +545,14 @@ class LedgerRow extends StatelessWidget {
     this.amount, {
     super.key,
     this.action,
+    this.footer,
   });
 
   final String label;
   final String detail;
   final String amount;
   final Widget? action;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -544,6 +593,8 @@ class LedgerRow extends StatelessWidget {
           ],
         ),
       ),
+      if (footer != null)
+        Align(alignment: Alignment.centerLeft, child: footer!),
     ],
   );
 }

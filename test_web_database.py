@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import database
 
@@ -186,6 +186,33 @@ class WebDatabaseTests(unittest.TestCase):
                              [row[:2] for row in before])
             self.assertTrue(database.restore_transaction_by_id(reopened, 3))
             self.assertEqual(database.get_total_balance(reopened), 4150)
+
+    def test_permanent_deletion_removes_only_trashed_entry_and_keeps_its_uuid(self):
+        transaction_id = self.add_expense(self.cash)
+        uuid = self.connection.execute("SELECT uuid FROM transactions WHERE id = ?", (transaction_id,)).fetchone()[0]
+        self.assertEqual(UUID(uuid).version, 4)
+        with self.assertRaises(sqlite3.IntegrityError), self.connection:
+            self.connection.execute("UPDATE transactions SET uuid = ? WHERE id = ?", (str(uuid4()), transaction_id))
+        self.assertFalse(database.permanently_delete_transaction(self.connection, transaction_id))
+        self.assertTrue(database.delete_transaction_by_id(self.connection, transaction_id))
+        self.assertTrue(database.restore_transaction_by_id(self.connection, transaction_id))
+        self.assertFalse(database.permanently_delete_transaction(self.connection, transaction_id))
+        self.assertTrue(database.delete_transaction_by_id(self.connection, transaction_id))
+        self.assertTrue(database.permanently_delete_transaction(self.connection, transaction_id))
+        self.assertFalse(database.permanently_delete_transaction(self.connection, transaction_id))
+        with closing(database.connect_web_database(self.path)) as reopened:
+            self.assertEqual(database.get_total_balance(reopened), 5000)
+            self.assertEqual(database.get_transactions(reopened, deleted=True), [])
+            self.assertFalse(database.restore_transaction_by_id(reopened, transaction_id))
+            marker = reopened.execute("SELECT * FROM purged_transactions").fetchone()
+            self.assertEqual(len(marker), 2)
+            self.assertEqual(marker[0], uuid)
+            self.assertTrue(marker[1])
+            with self.assertRaises(sqlite3.IntegrityError), reopened:
+                reopened.execute(
+                    "INSERT INTO transactions (uuid, type, amount, description, date) VALUES (?, 'for_others', 100, '', '2026-12-15')",
+                    (uuid,),
+                )
 
     def test_new_accounts_open_at_entered_balance_and_ledger_rebuilds_the_cache(self):
         self.assertTrue(database.insert_account(self.connection, "Wallet", 1500))

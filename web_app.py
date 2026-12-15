@@ -23,6 +23,7 @@ from database import (
     insert_account,
     insert_transaction,
     ledger_today,
+    permanently_delete_transaction,
     restore_transaction_by_id,
     update_transaction,
 )
@@ -220,6 +221,12 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
     @app.post("/api/transactions/{transaction_id}/restore", status_code=204)
     def restore_transaction_data(transaction_id: TransactionId):
         change_transaction_deletion(transaction_id, restore_transaction_by_id)
+
+    @app.delete("/api/transactions/{transaction_id}/permanent", status_code=204)
+    def permanently_delete_transaction_data(transaction_id: TransactionId):
+        with closing(connect_web_database(database_path)) as connection:
+            if not permanently_delete_transaction(connection, transaction_id):
+                raise HTTPException(404, "This transaction is no longer in Trash.")
 
     @app.post("/api/accounts", status_code=204)
     def add_account_data(fields: AccountFields):

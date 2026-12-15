@@ -444,6 +444,19 @@ def restore_transaction_by_id(connection, transaction_id):
     return _change_transaction_deletion(connection, transaction_id, deleted=False)
 
 
+def permanently_delete_transaction(connection, transaction_id):
+    with _transaction_edit(connection):
+        cursor = connection.execute(
+            """INSERT INTO purged_transactions (uuid)
+               SELECT uuid FROM transactions WHERE id = ? AND deleted_at IS NOT NULL""",
+            (transaction_id,),
+        )
+        if cursor.rowcount == 0:
+            return False
+        connection.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
+    return True
+
+
 def _change_transaction_deletion(connection, transaction_id, *, deleted):
     with _transaction_edit(connection):
         transaction = get_transaction_by_id(connection, transaction_id, deleted=not deleted)

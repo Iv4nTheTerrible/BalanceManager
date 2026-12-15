@@ -2,7 +2,6 @@ import importlib.util
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import date
 from pathlib import Path
 
 import database
@@ -37,7 +36,7 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("¥5,000", response.text)
         self.assertIn("No transactions yet.", response.text)
-        self.assertIn(f'value="{date.today().isoformat()}"', response.text)
+        self.assertIn(f'value="{database.ledger_today()}"', response.text)
         self.assertNotIn("Payments for others", response.text)
         self.assertEqual(self.client.get("/static/balance.css").status_code, 200)
 

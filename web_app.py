@@ -22,6 +22,7 @@ from database import (
     get_web_accounts,
     insert_account,
     insert_transaction,
+    ledger_today,
     restore_transaction_by_id,
     update_transaction,
 )
@@ -130,9 +131,9 @@ def save_account(connection, fields):
 
 
 def transaction_json(transaction):
-    transaction_id, kind, amount, description, date_text, account_id, account_name = transaction
+    transaction_id, kind, amount, description, date_text, account_id, account_name, uuid = transaction
     return {
-        "id": str(transaction_id), "kind": kind, "amount": str(amount),
+        "id": str(transaction_id), "uuid": uuid, "kind": kind, "amount": str(amount),
         "description": description, "date": date_text,
         "account_id": str(account_id) if account_id is not None else None,
         "account_name": account_name,
@@ -169,14 +170,14 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
     def dashboard_data(history: bool = False, deleted: bool = False):
         with closing(connect_web_database(database_path)) as connection:
             connection.execute("BEGIN")
-            rows = (get_transactions(connection, deleted=deleted) if history
-                    else get_recent_transactions(connection))
+            rows = (get_transactions(connection, deleted=deleted, include_uuid=True) if history
+                    else get_recent_transactions(connection, include_uuid=True))
             payload = {
                 "balance": str(get_total_balance(connection)),
-                "today": date.today().isoformat(),
+                "today": ledger_today(),
                 "accounts": [
-                    {"id": str(id), "name": name, "balance": str(balance), "kind": kind}
-                    for id, name, balance, kind in get_web_accounts(connection)
+                    {"id": str(id), "uuid": uuid, "name": name, "balance": str(balance), "kind": kind}
+                    for id, name, balance, kind, uuid in get_web_accounts(connection, include_uuid=True)
                 ],
                 "transactions": [transaction_json(row) for row in rows],
             }
@@ -247,7 +248,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
 
     @app.get("/classic", response_class=HTMLResponse)
     def dashboard(request: Request):
-        values = {"account_id": "", "amount": "", "description": "", "date": date.today().isoformat()}
+        values = {"account_id": "", "amount": "", "description": "", "date": ledger_today()}
         with closing(connect_web_database(database_path)) as connection:
             return render_page(request, connection, values)
 

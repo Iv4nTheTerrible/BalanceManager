@@ -90,8 +90,10 @@ transaction form immediately.
 
 Use **Transactions** to edit or delete any entry. Deleted entries move to
 **Trash** and their effect on the balance is reversed. Restoring an entry
-applies its balance change again. FastAPI updates existing web databases for
-Trash on startup.
+applies its balance change again.
+
+On startup, FastAPI gives existing accounts and transactions stable UUIDs and
+infers opening balances from the saved account balances and active transactions.
 
 FastAPI serves the Flutter build and the JSON API from the same local address.
 The earlier browser page is available at `/classic` and opens by default when

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from uuid import UUID
 
 import database
 
@@ -130,7 +131,7 @@ class WebDatabaseTests(unittest.TestCase):
                     old.execute(f"PRAGMA user_version = {version}")
 
                 with closing(database.connect_web_database(old_path)) as reopened:
-                    self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 4)
+                    self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 5)
                     self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
                     self.assertEqual(database.get_web_accounts(reopened), [(1, "Cash", 4000, "personal")])
                     self.assertIsNone(database.get_account_by_id(reopened, 2))
@@ -144,6 +145,62 @@ class WebDatabaseTests(unittest.TestCase):
                     new_id = database.insert_transaction(reopened, "for_others", 100, "Later", "2026-12-15")
                     self.assertEqual(new_id, 10)
                 self.assertFalse(database.initialize_web_database(100, old_path))
+
+    def test_version_four_migration_infers_openings_and_keeps_uuids(self):
+        old_path = self.path.with_name("version-4.db")
+        with closing(sqlite3.connect(old_path)) as old, old:
+            old.executescript("""
+                CREATE TABLE accounts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+                    balance INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'personal'
+                );
+                INSERT INTO accounts (name, balance) VALUES ('Cash', 4200), ('Bank', 250);
+                PRAGMA user_version = 4;
+                """)
+            database._create_web_transactions(old)
+            old.execute("""
+                INSERT INTO transactions (type, amount, description, date, account_id, deleted_at)
+                VALUES ('expense', 1000, 'Lunch', '2026-12-12', 1, NULL),
+                       ('income', 200, 'Refund', '2026-12-11', 1, NULL),
+                       ('expense', 300, 'Trashed', '2026/12/09 12:00', 1, '2026-12-15'),
+                       ('for_others', 400, 'For Sam', '2026-12-01', NULL, NULL)
+                """)
+
+        with closing(database.connect_web_database(old_path)) as migrated:
+            before = migrated.execute(
+                "SELECT id, uuid, balance, opening_balance, opening_date, opening_inferred FROM accounts ORDER BY id"
+            ).fetchall()
+            self.assertEqual([row[2:] for row in before], [
+                (4200, 5000, "2026-12-09", 1), (250, 250, database.ledger_today(), 1),
+            ])
+            ids = migrated.execute("SELECT id, uuid FROM transactions ORDER BY id").fetchall()
+            self.assertEqual([row[0] for row in ids], [1, 2, 3, 4])
+            uuids = [UUID(row[1]) for row in before + ids]
+            self.assertEqual(len(set(uuids)), 6)
+            self.assertEqual(database.get_transactions(migrated, deleted=True)[0][0], 3)
+            self.assertEqual(database.get_total_balance(migrated), 4450)
+
+        with closing(database.connect_web_database(old_path)) as reopened:
+            self.assertEqual(reopened.execute("SELECT id, uuid FROM transactions ORDER BY id").fetchall(), ids)
+            self.assertEqual(reopened.execute("SELECT id, uuid FROM accounts ORDER BY id").fetchall(),
+                             [row[:2] for row in before])
+            self.assertTrue(database.restore_transaction_by_id(reopened, 3))
+            self.assertEqual(database.get_total_balance(reopened), 4150)
+
+    def test_new_accounts_open_at_entered_balance_and_ledger_rebuilds_the_cache(self):
+        self.assertTrue(database.insert_account(self.connection, "Wallet", 1500))
+        wallet = database.get_web_accounts(self.connection)[-1][0]
+        opening = self.connection.execute(
+            "SELECT uuid, opening_balance, opening_date, opening_inferred FROM accounts WHERE id = ?",
+            (wallet,),
+        ).fetchone()
+        self.assertEqual(opening[1:], (1500, database.ledger_today(), 0))
+        self.assertEqual(UUID(opening[0]).version, 4)
+        self.add_expense(wallet, 500)
+        with self.connection:
+            self.connection.execute("UPDATE accounts SET balance = 9000 WHERE id = ?", (wallet,))
+        self.add_expense(wallet, 200)
+        self.assertEqual(database.get_account_by_id(self.connection, wallet)[2], 800)
 
     def test_trash_persists_and_restoring_only_reapplies_balance_once(self):
         transaction_id = self.add_expense(self.cash)

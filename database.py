@@ -1,10 +1,17 @@
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 
 WEB_DATABASE_PATH = Path(__file__).with_name("balance_manager_v2.db")
-WEB_SCHEMA_VERSION = 4
+WEB_SCHEMA_VERSION = 5
+JAPAN_TIME = timezone(timedelta(hours=9))
+
+
+def ledger_today():
+    return datetime.now(JAPAN_TIME).date().isoformat()
 
 
 def _web_schema_version(connection):
@@ -27,6 +34,12 @@ def _create_web_transactions(connection, table="transactions"):
 
 
 def _upgrade_web_database(connection, version):
+    if version in (2, 3):
+        _upgrade_record_only_accounts(connection, version)
+    _add_ledger_foundation(connection, inferred=True)
+
+
+def _upgrade_record_only_accounts(connection, version):
     if version == 2:
         connection.execute("ALTER TABLE transactions ADD COLUMN deleted_at TEXT")
 
@@ -54,6 +67,75 @@ def _upgrade_web_database(connection, version):
     connection.execute("DROP TABLE transactions")
     connection.execute("ALTER TABLE transactions_new RENAME TO transactions")
     connection.execute("DELETE FROM accounts WHERE kind = 'record_only'")
+
+
+def _activity_date(value):
+    try:
+        return date.fromisoformat(value[:10].replace("/", "-")).isoformat()
+    except ValueError:
+        return None
+
+
+def _active_account_net(connection, account_id):
+    rows = connection.execute(
+        "SELECT type, amount FROM transactions WHERE account_id = ? AND deleted_at IS NULL",
+        (account_id,),
+    )
+    return sum(transaction_balance_change(kind, amount) for kind, amount in rows)
+
+
+def _add_ledger_foundation(connection, *, inferred):
+    connection.execute("ALTER TABLE accounts ADD COLUMN uuid TEXT NOT NULL DEFAULT ''")
+    connection.execute("ALTER TABLE accounts ADD COLUMN opening_balance INTEGER NOT NULL DEFAULT 0 CHECK (typeof(opening_balance) = 'integer')")
+    connection.execute("ALTER TABLE accounts ADD COLUMN opening_date TEXT NOT NULL DEFAULT ''")
+    connection.execute("ALTER TABLE accounts ADD COLUMN opening_inferred INTEGER NOT NULL DEFAULT 0 CHECK (opening_inferred IN (0, 1))")
+    connection.execute("ALTER TABLE transactions ADD COLUMN uuid TEXT NOT NULL DEFAULT ''")
+    connection.execute("CREATE INDEX transactions_by_account ON transactions (account_id, deleted_at)")
+    connection.execute("""
+        CREATE TABLE purged_transactions (
+            uuid TEXT PRIMARY KEY NOT NULL,
+            deleted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """)
+    today = ledger_today()
+    for account_id, balance in connection.execute("SELECT id, balance FROM accounts").fetchall():
+        dates = connection.execute("SELECT date FROM transactions WHERE account_id = ?", (account_id,))
+        opening_date = min((day for (value,) in dates if (day := _activity_date(value))), default=today)
+        opening_balance = balance - _active_account_net(connection, account_id)
+        if not -(2**63) <= opening_balance < 2**63:
+            raise ValueError("An inferred opening balance is outside SQLite's integer range.")
+        connection.execute(
+            """UPDATE accounts SET uuid = ?, opening_balance = ?, opening_date = ?,
+               opening_inferred = ? WHERE id = ?""",
+            (str(uuid4()), opening_balance, opening_date, inferred, account_id),
+        )
+    transaction_ids = connection.execute("SELECT id FROM transactions").fetchall()
+    connection.executemany(
+        "UPDATE transactions SET uuid = ? WHERE id = ?",
+        ((str(uuid4()), transaction_id) for (transaction_id,) in transaction_ids),
+    )
+    for table in ("accounts", "transactions"):
+        connection.execute(f"CREATE UNIQUE INDEX {table}_uuid ON {table} (uuid)")
+        connection.execute(f"""
+            CREATE TRIGGER {table}_require_uuid BEFORE INSERT ON {table}
+            WHEN length(NEW.uuid) != 36
+            BEGIN SELECT RAISE(ABORT, 'A record UUID is required'); END
+            """)
+        connection.execute(f"""
+            CREATE TRIGGER {table}_immutable_uuid BEFORE UPDATE OF uuid ON {table}
+            WHEN OLD.uuid != NEW.uuid
+            BEGIN SELECT RAISE(ABORT, 'A record UUID cannot change'); END
+            """)
+    connection.execute("""
+        CREATE TRIGGER accounts_require_opening_date BEFORE INSERT ON accounts
+        WHEN NEW.opening_date = ''
+        BEGIN SELECT RAISE(ABORT, 'An opening date is required'); END
+        """)
+    connection.execute("""
+        CREATE TRIGGER transactions_keep_purged_uuid_deleted BEFORE INSERT ON transactions
+        WHEN EXISTS (SELECT 1 FROM purged_transactions WHERE uuid = NEW.uuid)
+        BEGIN SELECT RAISE(ABORT, 'This transaction was permanently deleted'); END
+        """)
     connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
 
 
@@ -67,7 +149,7 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
         version = _web_schema_version(connection)
-        if version in (2, 3):
+        if version in (2, 3, 4):
             _upgrade_web_database(connection, version)
             return False
         if version == WEB_SCHEMA_VERSION:
@@ -88,7 +170,7 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
             """)
         _create_web_transactions(connection)
         connection.execute("INSERT INTO accounts (name, balance) VALUES ('Cash', ?)", (cash,))
-        connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
+        _add_ledger_foundation(connection, inferred=False)
     return True
 
 
@@ -99,10 +181,10 @@ def connect_web_database(database_path=WEB_DATABASE_PATH):
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         version = _web_schema_version(connection)
-        if version in (2, 3):
+        if version in (2, 3, 4):
             with _transaction_edit(connection):
                 version = _web_schema_version(connection)
-                if version in (2, 3):
+                if version in (2, 3, 4):
                     _upgrade_web_database(connection, version)
             version = _web_schema_version(connection)
         if version != WEB_SCHEMA_VERSION:
@@ -181,25 +263,15 @@ def insert_transaction(
     date,
     account_id=None,
 ):
+    columns = "type, amount, description, date, account_id"
+    values = (transaction_type, amount, description, date, account_id)
+    if _web_schema_version(connection) == WEB_SCHEMA_VERSION:
+        columns += ", uuid"
+        values += (str(uuid4()),)
+    placeholders = ", ".join("?" for _ in values)
     try:
         cursor = connection.execute(
-            """
-            INSERT INTO transactions (
-                type,
-                amount,
-                description,
-                date,
-                account_id
-            )
-            VALUES (?,?,?,?,?)
-            """,
-            (
-                transaction_type,
-                amount,
-                description,
-                date,
-                account_id,
-            ),
+            f"INSERT INTO transactions ({columns}) VALUES ({placeholders})", values,
         )
         if account_id is not None:
             change = transaction_balance_change(transaction_type, amount)
@@ -217,7 +289,7 @@ def insert_transaction(
 TRANSACTION_SELECT = """
     SELECT transactions.id, transactions.type, transactions.amount,
            transactions.description, transactions.date, transactions.account_id,
-           accounts.name
+           accounts.name{uuid_column}
     FROM transactions
     LEFT JOIN accounts ON transactions.account_id = accounts.id
 """
@@ -229,23 +301,25 @@ def _transaction_filter(connection, deleted):
     return "transactions.deleted_at IS NOT NULL" if deleted else "transactions.deleted_at IS NULL"
 
 
-def get_transactions(connection, limit=-1, *, deleted=False):
+def get_transactions(connection, limit=-1, *, deleted=False, include_uuid=False):
     condition = _transaction_filter(connection, deleted)
+    select = TRANSACTION_SELECT.format(uuid_column=", transactions.uuid" if include_uuid else "")
     return connection.execute(
-        f"""{TRANSACTION_SELECT}
+        f"""{select}
         WHERE {condition}
         ORDER BY transactions.id DESC LIMIT ?""",
         (limit,),
     ).fetchall()
 
 
-def get_recent_transactions(connection):
-    return get_transactions(connection, limit=10)
+def get_recent_transactions(connection, *, include_uuid=False):
+    return get_transactions(connection, limit=10, include_uuid=include_uuid)
 
 
-def get_web_accounts(connection):
-    return connection.execute("""
-        SELECT id, name, balance, kind
+def get_web_accounts(connection, *, include_uuid=False):
+    uuid_column = ", uuid" if include_uuid else ""
+    return connection.execute(f"""
+        SELECT id, name, balance, kind{uuid_column}
         FROM accounts
         WHERE kind = 'personal'
         ORDER BY id
@@ -263,8 +337,9 @@ def get_total_balance(connection):
 
 def get_transaction_by_id(connection, transaction_id, *, deleted=False):
     condition = _transaction_filter(connection, deleted)
+    select = TRANSACTION_SELECT.format(uuid_column="")
     return connection.execute(
-        f"{TRANSACTION_SELECT} WHERE transactions.id = ? AND {condition}",
+        f"{select} WHERE transactions.id = ? AND {condition}",
         (transaction_id,),
     ).fetchone()
 
@@ -285,17 +360,6 @@ def update_transaction(
 
         _, old_type, old_amount, _, _, old_account_id, _ = old_transaction
 
-        if old_account_id is not None:
-            old_change = transaction_balance_change(old_type, old_amount)
-            if not adjust_account_balance(
-                connection,
-                old_account_id,
-                -old_change,
-            ):
-                raise sqlite3.IntegrityError(
-                    "The transaction's previous account does not exist."
-                )
-
         cursor = connection.execute(
             """
             UPDATE transactions
@@ -315,6 +379,12 @@ def update_transaction(
                 transaction_id,
             ),
         )
+
+        web_database = _web_schema_version(connection) == WEB_SCHEMA_VERSION
+        if old_account_id is not None and (not web_database or old_account_id != account_id):
+            old_change = transaction_balance_change(old_type, old_amount)
+            if not adjust_account_balance(connection, old_account_id, -old_change):
+                raise sqlite3.IntegrityError("The transaction's previous account does not exist.")
 
         if account_id is not None:
             new_change = transaction_balance_change(transaction_type, amount)
@@ -382,13 +452,6 @@ def _change_transaction_deletion(connection, transaction_id, *, deleted):
 
         _, transaction_type, amount, _, _, account_id, _ = transaction
 
-        if account_id is not None:
-            change = transaction_balance_change(transaction_type, amount)
-            if not adjust_account_balance(connection, account_id, -change if deleted else change):
-                raise sqlite3.IntegrityError(
-                    "The transaction's account does not exist."
-                )
-
         if _web_schema_version(connection) == WEB_SCHEMA_VERSION:
             cursor = connection.execute(
                 "UPDATE transactions SET deleted_at = CASE WHEN ? THEN CURRENT_TIMESTAMP END WHERE id = ?",
@@ -396,6 +459,11 @@ def _change_transaction_deletion(connection, transaction_id, *, deleted):
             )
         else:
             cursor = connection.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
+
+        if account_id is not None:
+            change = transaction_balance_change(transaction_type, amount)
+            if not adjust_account_balance(connection, account_id, -change if deleted else change):
+                raise sqlite3.IntegrityError("The transaction's account does not exist.")
 
     return cursor.rowcount > 0
 
@@ -417,19 +485,13 @@ def insert_account(connection, name, balance):
             "Please choose a different name."
         )
 
-    cursor = connection.execute(
-        """
-        INSERT INTO accounts (
-        name,
-        balance
+    if _web_schema_version(connection) == WEB_SCHEMA_VERSION:
+        cursor = connection.execute(
+            "INSERT INTO accounts (name, balance, uuid, opening_balance, opening_date) VALUES (?, ?, ?, ?, ?)",
+            (name, balance, str(uuid4()), balance, ledger_today()),
         )
-        VALUES (?,?)
-        """,
-        (
-            name,
-            balance,
-        ),
-    )
+    else:
+        cursor = connection.execute("INSERT INTO accounts (name, balance) VALUES (?, ?)", (name, balance))
 
     connection.commit()
     return cursor.rowcount > 0
@@ -466,6 +528,8 @@ def update_account_field(
     }
 
     if field not in allowed_fields:
+        return False
+    if field == "balance" and _web_schema_version(connection) == WEB_SCHEMA_VERSION:
         return False
 
     if field == "name":
@@ -510,15 +574,14 @@ def adjust_account_balance(
 ):
     version = _web_schema_version(connection)
     if version == WEB_SCHEMA_VERSION:
-        cursor = connection.execute(
-            """
-            UPDATE accounts
-            SET balance = balance + CASE WHEN kind = 'personal' THEN ? ELSE 0 END
-            WHERE id = ?
-            """,
-            (change, account_id),
-        )
-        return cursor.rowcount > 0
+        account = connection.execute("SELECT opening_balance FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        if account is None:
+            return False
+        balance = account[0] + _active_account_net(connection, account_id)
+        if not -(2**63) <= balance < 2**63:
+            raise sqlite3.IntegrityError("The account balance is outside the supported range.")
+        connection.execute("UPDATE accounts SET balance = ? WHERE id = ?", (balance, account_id))
+        return True
 
     cursor = connection.execute(
         """

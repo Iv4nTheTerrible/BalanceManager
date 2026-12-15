@@ -82,6 +82,11 @@ Open **Accounts** to see individual balances and add a bank account or wallet
 with its starting balance in whole yen. The new account is available in the
 expense form immediately.
 
+Use **Transactions** to edit or delete any entry. Deleted entries move to
+**Trash** and their effect on the balance is reversed. Restoring an entry
+applies its balance change again. FastAPI updates existing web databases for
+Trash on startup.
+
 FastAPI serves the Flutter build and the JSON API from the same local address.
 The earlier browser page is available at `/classic` and opens by default when
 the Flutter build is missing.

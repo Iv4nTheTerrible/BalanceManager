@@ -19,17 +19,23 @@ class Account {
 
 class Transaction {
   Transaction(Map<String, dynamic> data)
-    : description = data['description'] as String,
+    : id = data['id'] as String,
+      accountId = data['account_id'] as String,
+      description = data['description'] as String,
       account = data['account_name'] as String,
       date = data['date'] as String,
       amount = data['amount'] as String,
       expense = data['kind'] == 'expense';
 
+  final String id;
+  final String accountId;
   final String description;
   final String account;
   final String date;
   final String amount;
   final bool expense;
+  String get label =>
+      description.isEmpty ? (expense ? 'Expense' : 'Income') : description;
 }
 
 class Ledger {
@@ -58,8 +64,17 @@ class SaveError implements Exception {
 }
 
 class LedgerApi {
-  Future<Ledger> load() async {
-    final response = await http.get(Uri.base.resolve('/api/dashboard'));
+  Future<Ledger> load({bool history = false, bool deleted = false}) async {
+    final response = await http.get(
+      Uri.base
+          .resolve('/api/dashboard')
+          .replace(
+            queryParameters: {
+              if (history) 'history': 'true',
+              if (deleted) 'deleted': 'true',
+            },
+          ),
+    );
     if (response.statusCode != 200) {
       throw const FormatException('Could not load BalanceManager.');
     }
@@ -68,17 +83,31 @@ class LedgerApi {
     );
   }
 
-  Future<void> save(String category, Map<String, String> fields) async {
-    final response = await http.post(
-      Uri.base.resolve('/api/$category'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode(fields),
-    );
+  Future<void> save(String category, Map<String, String> fields) =>
+      update('POST', category, fields);
+
+  Future<void> update(
+    String method,
+    String path, [
+    Map<String, String>? fields,
+  ]) async {
+    final request = http.Request(method, Uri.base.resolve('/api/$path'));
+    if (fields != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(fields);
+    }
+    final response = await http.Response.fromStream(await request.send());
     if (response.statusCode == 204) return;
     if (response.statusCode == 422) {
       final data = jsonDecode(utf8.decode(response.bodyBytes));
       if (data is Map<String, dynamic> && data['errors'] is Map) {
         throw SaveError(Map<String, String>.from(data['errors'] as Map));
+      }
+    }
+    if (response.statusCode == 404 || response.statusCode == 409) {
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is Map<String, dynamic> && data['detail'] is String) {
+        throw SaveError({'transaction': data['detail'] as String});
       }
     }
     throw const FormatException('Could not save.');

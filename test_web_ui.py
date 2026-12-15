@@ -156,3 +156,40 @@ class WebPageTests(unittest.TestCase):
             self.assertEqual(client.get(home.headers["location"]).text, "Flutter test shell")
             self.assertEqual(client.get("/accounts", follow_redirects=False).headers["location"], "/app/#accounts")
             self.assertEqual(client.get("/api/dashboard").json()["balance"], "5000")
+
+    def test_flutter_edits_moves_deletes_and_restores_a_transaction(self):
+        self.expense(description="Lunch")
+        original = self.client.get("/api/dashboard").json()["transactions"][0]
+        path = f'/api/transactions/{original["id"]}'
+        fields = {"date": "2026-12-02", "description": "Dinner", "amount": "1500"}
+        response = self.client.put(path, json=fields | {"account_id": str(self.cash)})
+        self.assertEqual(response.status_code, 204)
+        dashboard = self.client.get("/api/dashboard").json()
+        self.assertEqual(dashboard["balance"], "3500")
+        self.assertEqual(dashboard["transactions"][0]["description"], "Dinner")
+
+        response = self.client.put(path, json=fields | {"account_id": str(self.record_only)})
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "5000")
+        self.client.put(path, json=fields | {"account_id": str(self.cash)})
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        dashboard = self.client.get("/api/dashboard?history=true").json()
+        self.assertEqual(dashboard["balance"], "5000")
+        self.assertEqual(dashboard["transactions"], [])
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        self.assertEqual(self.client.put(path, json=fields).status_code, 404)
+
+        trash = self.client.get("/api/dashboard?history=true&deleted=true").json()["transactions"]
+        self.assertEqual(trash[0]["id"], original["id"])
+        self.assertEqual(trash[0]["date"], "2026-12-02")
+        self.assertEqual(self.client.post(f"{path}/restore").status_code, 204)
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "3500")
+
+    def test_flutter_transaction_history_includes_older_entries(self):
+        for number in range(11):
+            self.assertEqual(self.expense(description=str(number)).status_code, 303)
+        recent = self.client.get("/api/dashboard").json()["transactions"]
+        history = self.client.get("/api/dashboard?history=true").json()["transactions"]
+        self.assertEqual(len(recent), 10)
+        self.assertEqual(len(history), 11)
+        self.assertEqual(history[-1]["description"], "0")

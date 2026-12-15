@@ -100,3 +100,29 @@ class WebDatabaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 database.initialize_web_database(5000, legacy_path)
             self.assertEqual(database.get_accounts(legacy), [(1, "Legacy cash", 90)])
+
+    def test_version_two_migration_keeps_existing_transactions_and_balances(self):
+        transaction_id = self.add_expense(self.cash)
+        with self.connection:
+            self.connection.execute("ALTER TABLE transactions DROP COLUMN deleted_at")
+            self.connection.execute("PRAGMA user_version = 2")
+        with closing(database.connect_web_database(self.path)) as reopened:
+            self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(database.get_total_balance(reopened), 4000)
+            self.assertEqual(database.get_recent_transactions(reopened)[0][0], transaction_id)
+            self.assertEqual(database.get_transactions(reopened, deleted=True), [])
+        self.assertFalse(database.initialize_web_database(100, self.path))
+
+    def test_trash_persists_and_restoring_only_reapplies_balance_once(self):
+        transaction_id = self.add_expense(self.cash)
+        self.assertTrue(database.delete_transaction_by_id(self.connection, transaction_id))
+        self.assertFalse(database.delete_transaction_by_id(self.connection, transaction_id))
+        self.assertFalse(database.update_transaction_field(self.connection, transaction_id, "amount", 1))
+        with closing(database.connect_web_database(self.path)) as reopened:
+            self.assertEqual(database.get_total_balance(reopened), 5000)
+            self.assertEqual(database.get_recent_transactions(reopened), [])
+            self.assertEqual(database.get_transactions(reopened, deleted=True)[0][0], transaction_id)
+            self.assertTrue(database.restore_transaction_by_id(reopened, transaction_id))
+            self.assertFalse(database.restore_transaction_by_id(reopened, transaction_id))
+            self.assertEqual(database.get_total_balance(reopened), 4000)
+            self.assertEqual(database.get_recent_transactions(reopened)[0][2], 1000)

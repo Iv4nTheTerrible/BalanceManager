@@ -4,7 +4,16 @@ from pathlib import Path
 
 
 WEB_DATABASE_PATH = Path(__file__).with_name("balance_manager_v2.db")
-WEB_SCHEMA_VERSION = 2
+WEB_SCHEMA_VERSION = 3
+
+
+def _web_schema_version(connection):
+    return connection.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _add_transaction_trash(connection):
+    connection.execute("ALTER TABLE transactions ADD COLUMN deleted_at TEXT")
+    connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
 
 
 def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
@@ -16,7 +25,10 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
     with closing(sqlite3.connect(database_path)) as connection, connection:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        version = _web_schema_version(connection)
+        if version == 2:
+            _add_transaction_trash(connection)
+            return False
         if version == WEB_SCHEMA_VERSION:
             return False
         existing_schema = connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
@@ -40,7 +52,8 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
                 amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer' AND amount >= 0),
                 description TEXT NOT NULL,
                 date TEXT NOT NULL,
-                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT
+                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+                deleted_at TEXT
             )
             """)
         connection.executemany(
@@ -56,10 +69,15 @@ def connect_web_database(database_path=WEB_DATABASE_PATH):
     uri = Path(database_path).resolve().as_uri() + "?mode=rw"
     connection = sqlite3.connect(uri, uri=True)
     try:
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        connection.execute("PRAGMA foreign_keys = ON")
+        version = _web_schema_version(connection)
+        if version == 2:
+            with _transaction_edit(connection):
+                if _web_schema_version(connection) == 2:
+                    _add_transaction_trash(connection)
+            version = _web_schema_version(connection)
         if version != WEB_SCHEMA_VERSION:
             raise ValueError("Initialize the web database before opening it.")
-        connection.execute("PRAGMA foreign_keys = ON")
     except Exception:
         connection.close()
         raise
@@ -165,22 +183,29 @@ def insert_transaction(
     return cursor.lastrowid
 
 
-def get_transactions(connection, limit=-1):
-    return connection.execute("""
-        SELECT
-            transactions.id,
-            transactions.type,
-            transactions.amount,
-            transactions.description,
-            transactions.date,
-            transactions.account_id,
-            accounts.name
-        FROM transactions
-        LEFT JOIN accounts
-            ON transactions.account_id = accounts.id
-        ORDER BY
-            transactions.id DESC
-        LIMIT ?""", (limit,)).fetchall()
+TRANSACTION_SELECT = """
+    SELECT transactions.id, transactions.type, transactions.amount,
+           transactions.description, transactions.date, transactions.account_id,
+           accounts.name
+    FROM transactions
+    LEFT JOIN accounts ON transactions.account_id = accounts.id
+"""
+
+
+def _transaction_filter(connection, deleted):
+    if _web_schema_version(connection) != WEB_SCHEMA_VERSION:
+        return "0" if deleted else "1"
+    return "transactions.deleted_at IS NOT NULL" if deleted else "transactions.deleted_at IS NULL"
+
+
+def get_transactions(connection, limit=-1, *, deleted=False):
+    condition = _transaction_filter(connection, deleted)
+    return connection.execute(
+        f"""{TRANSACTION_SELECT}
+        WHERE {condition}
+        ORDER BY transactions.id DESC LIMIT ?""",
+        (limit,),
+    ).fetchall()
 
 
 def get_recent_transactions(connection):
@@ -204,22 +229,10 @@ def get_total_balance(connection):
     return sum(balance for (balance,) in balances)
 
 
-def get_transaction_by_id(connection, transaction_id):
+def get_transaction_by_id(connection, transaction_id, *, deleted=False):
+    condition = _transaction_filter(connection, deleted)
     return connection.execute(
-        """
-        SELECT
-            transactions.id,
-            transactions.type,
-            transactions.amount,
-            transactions.description,
-            transactions.date,
-            transactions.account_id,
-            accounts.name
-        FROM transactions
-        LEFT JOIN accounts
-            ON transactions.account_id = accounts.id
-        WHERE transactions.id = ?
-        """,
+        f"{TRANSACTION_SELECT} WHERE transactions.id = ? AND {condition}",
         (transaction_id,),
     ).fetchone()
 
@@ -322,8 +335,16 @@ def update_transaction_field(
 
 
 def delete_transaction_by_id(connection, transaction_id):
+    return _change_transaction_deletion(connection, transaction_id, deleted=True)
+
+
+def restore_transaction_by_id(connection, transaction_id):
+    return _change_transaction_deletion(connection, transaction_id, deleted=False)
+
+
+def _change_transaction_deletion(connection, transaction_id, *, deleted):
     with _transaction_edit(connection):
-        transaction = get_transaction_by_id(connection, transaction_id)
+        transaction = get_transaction_by_id(connection, transaction_id, deleted=not deleted)
         if transaction is None:
             return False
 
@@ -331,18 +352,18 @@ def delete_transaction_by_id(connection, transaction_id):
 
         if account_id is not None:
             change = transaction_balance_change(transaction_type, amount)
-            if not adjust_account_balance(connection, account_id, -change):
+            if not adjust_account_balance(connection, account_id, -change if deleted else change):
                 raise sqlite3.IntegrityError(
                     "The transaction's account does not exist."
                 )
 
-        cursor = connection.execute(
-            """
-            DELETE FROM transactions
-            WHERE id = ?
-            """,
-            (transaction_id,),
-        )
+        if _web_schema_version(connection) == WEB_SCHEMA_VERSION:
+            cursor = connection.execute(
+                "UPDATE transactions SET deleted_at = CASE WHEN ? THEN CURRENT_TIMESTAMP END WHERE id = ?",
+                (deleted, transaction_id),
+            )
+        else:
+            cursor = connection.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
 
     return cursor.rowcount > 0
 
@@ -455,7 +476,7 @@ def adjust_account_balance(
     account_id,
     change,
 ):
-    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    version = _web_schema_version(connection)
     if version == WEB_SCHEMA_VERSION:
         cursor = connection.execute(
             """

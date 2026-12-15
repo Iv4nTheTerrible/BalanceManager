@@ -41,13 +41,125 @@ class LedgerScreen extends StatefulWidget {
   State<LedgerScreen> createState() => _LedgerScreenState();
 }
 
+enum LedgerView { dashboard, accounts, transactions }
+
+enum TransactionAction { edit, delete, restore }
+
 class _LedgerScreenState extends State<LedgerScreen> {
   final api = LedgerApi();
   late Future<Ledger> ledger = api.load();
-  bool showAccounts = Uri.base.fragment == 'accounts';
+  LedgerView view = Uri.base.fragment == 'accounts'
+      ? LedgerView.accounts
+      : LedgerView.dashboard;
+  bool showTrash = false;
+  bool changingDeletion = false;
+
+  void loadLedger() {
+    ledger = api.load(
+      history: view == LedgerView.transactions,
+      deleted: showTrash,
+    );
+  }
 
   void reload() {
-    if (mounted) setState(() => ledger = api.load());
+    if (mounted) setState(loadLedger);
+  }
+
+  Future<void> edit(Transaction transaction, Ledger data) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            child: EntryForm(
+              accountMode: false,
+              data: data,
+              api: api,
+              transaction: transaction,
+              onCancel: () => Navigator.of(dialogContext).pop(),
+              onSaved: () {
+                if (dialogContext.mounted)
+                  Navigator.of(dialogContext).pop(true);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == true) reload();
+  }
+
+  Future<void> changeDeletion(
+    Transaction transaction, {
+    required bool restore,
+  }) async {
+    if (changingDeletion) return;
+    changingDeletion = true;
+    try {
+      if (!restore) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Delete transaction?'),
+            content: Text(
+              'Move “${transaction.label}” to Trash and reverse its balance change?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
+      final path = 'transactions/${transaction.id}';
+      await api.update(
+        restore ? 'POST' : 'DELETE',
+        restore ? '$path/restore' : path,
+      );
+      reload();
+      notify(restore ? 'Transaction restored.' : 'Transaction moved to Trash.');
+    } on SaveError catch (error) {
+      notify(
+        error.fields['transaction'] ?? 'Could not update the transaction.',
+      );
+    } catch (_) {
+      notify(
+        'Could not confirm the change. Check your transactions before trying again.',
+      );
+    } finally {
+      changingDeletion = false;
+    }
+  }
+
+  void notify(String message) {
+    if (mounted)
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void transactionAction(
+    TransactionAction action,
+    Transaction transaction,
+    Ledger data,
+  ) {
+    switch (action) {
+      case TransactionAction.edit:
+        edit(transaction, data);
+      case TransactionAction.delete:
+        changeDeletion(transaction, restore: false);
+      case TransactionAction.restore:
+        changeDeletion(transaction, restore: true);
+    }
   }
 
   @override
@@ -69,15 +181,27 @@ class _LedgerScreenState extends State<LedgerScreen> {
                       'BalanceManager',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    SegmentedButton<bool>(
+                    SegmentedButton<LedgerView>(
                       showSelectedIcon: false,
                       segments: const [
-                        ButtonSegment(value: false, label: Text('Dashboard')),
-                        ButtonSegment(value: true, label: Text('Accounts')),
+                        ButtonSegment(
+                          value: LedgerView.dashboard,
+                          label: Text('Dashboard'),
+                        ),
+                        ButtonSegment(
+                          value: LedgerView.transactions,
+                          label: Text('Transactions'),
+                        ),
+                        ButtonSegment(
+                          value: LedgerView.accounts,
+                          label: Text('Accounts'),
+                        ),
                       ],
-                      selected: {showAccounts},
-                      onSelectionChanged: (selected) =>
-                          setState(() => showAccounts = selected.single),
+                      selected: {view},
+                      onSelectionChanged: (selected) => setState(() {
+                        view = selected.single;
+                        loadLedger();
+                      }),
                     ),
                   ],
                 ),
@@ -110,6 +234,17 @@ class _LedgerScreenState extends State<LedgerScreen> {
                   );
                 }
                 final data = snapshot.requireData;
+                final showAccounts = view == LedgerView.accounts;
+                final history = view == LedgerView.transactions;
+                final transactions = TransactionList(
+                  transactions: data.transactions,
+                  title: history
+                      ? (showTrash ? 'Trash' : 'Transactions')
+                      : 'Recent transactions',
+                  showTrash: history && showTrash,
+                  onAction: (action, transaction) =>
+                      transactionAction(action, transaction, data),
+                );
                 final form = EntryForm(
                   key: ValueKey(showAccounts),
                   accountMode: showAccounts,
@@ -123,19 +258,42 @@ class _LedgerScreenState extends State<LedgerScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 24),
                       child: Column(
                         children: [
-                          if (!showAccounts) ...[
+                          if (view == LedgerView.dashboard) ...[
                             BalancePanel(balance: data.balance),
                             const SizedBox(height: 20),
                           ],
-                          Panels(
-                            first: showAccounts
-                                ? AccountList(data.accounts)
-                                : form,
-                            second: showAccounts
-                                ? form
-                                : RecentTransactions(data.transactions),
-                            accountMode: showAccounts,
-                          ),
+                          if (history) ...[
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: SegmentedButton<bool>(
+                                showSelectedIcon: false,
+                                segments: const [
+                                  ButtonSegment(
+                                    value: false,
+                                    label: Text('Active'),
+                                  ),
+                                  ButtonSegment(
+                                    value: true,
+                                    label: Text('Trash'),
+                                  ),
+                                ],
+                                selected: {showTrash},
+                                onSelectionChanged: (selected) => setState(() {
+                                  showTrash = selected.single;
+                                  loadLedger();
+                                }),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            transactions,
+                          ] else
+                            Panels(
+                              first: showAccounts
+                                  ? AccountList(data.accounts)
+                                  : form,
+                              second: showAccounts ? form : transactions,
+                              accountMode: showAccounts,
+                            ),
                         ],
                       ),
                     ),
@@ -283,25 +441,52 @@ class AccountList extends StatelessWidget {
   );
 }
 
-class RecentTransactions extends StatelessWidget {
-  const RecentTransactions(this.transactions, {super.key});
+class TransactionList extends StatelessWidget {
+  const TransactionList({
+    super.key,
+    required this.transactions,
+    required this.title,
+    required this.showTrash,
+    required this.onAction,
+  });
 
   final List<Transaction> transactions;
+  final String title;
+  final bool showTrash;
+  final void Function(TransactionAction, Transaction) onAction;
 
   @override
   Widget build(BuildContext context) => Panel(
-    title: 'Recent transactions',
+    title: title,
     child: transactions.isEmpty
-        ? const Text('No transactions yet.')
+        ? Text(showTrash ? 'Trash is empty.' : 'No transactions yet.')
         : Column(
             children: [
               for (final transaction in transactions)
                 LedgerRow(
-                  transaction.description.isEmpty
-                      ? (transaction.expense ? 'Expense' : 'Income')
-                      : transaction.description,
+                  transaction.label,
                   '${transaction.account} · ${transaction.date}',
                   '${transaction.expense ? '−' : '+'}${yen(transaction.amount)}',
+                  action: showTrash
+                      ? TextButton(
+                          onPressed: () =>
+                              onAction(TransactionAction.restore, transaction),
+                          child: const Text('Restore'),
+                        )
+                      : PopupMenuButton<TransactionAction>(
+                          tooltip: 'Actions for ${transaction.label}',
+                          onSelected: (action) => onAction(action, transaction),
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(
+                              value: TransactionAction.edit,
+                              child: Text('Edit'),
+                            ),
+                            PopupMenuItem(
+                              value: TransactionAction.delete,
+                              child: Text('Delete'),
+                            ),
+                          ],
+                        ),
                 ),
             ],
           ),
@@ -309,11 +494,18 @@ class RecentTransactions extends StatelessWidget {
 }
 
 class LedgerRow extends StatelessWidget {
-  const LedgerRow(this.label, this.detail, this.amount, {super.key});
+  const LedgerRow(
+    this.label,
+    this.detail,
+    this.amount, {
+    super.key,
+    this.action,
+  });
 
   final String label;
   final String detail;
   final String amount;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -350,6 +542,7 @@ class LedgerRow extends StatelessWidget {
                 ),
               ),
             ),
+            if (action != null) action!,
           ],
         ),
       ),
@@ -364,12 +557,16 @@ class EntryForm extends StatefulWidget {
     required this.data,
     required this.api,
     required this.onSaved,
+    this.transaction,
+    this.onCancel,
   });
 
   final bool accountMode;
   final Ledger data;
   final LedgerApi api;
   final VoidCallback onSaved;
+  final Transaction? transaction;
+  final VoidCallback? onCancel;
 
   @override
   State<EntryForm> createState() => _EntryFormState();
@@ -378,11 +575,15 @@ class EntryForm extends StatefulWidget {
 class _EntryFormState extends State<EntryForm> {
   final name = TextEditingController();
   late final amount = TextEditingController(
-    text: widget.accountMode ? '0' : '',
+    text: widget.accountMode ? '0' : widget.transaction?.amount ?? '',
   );
-  late final date = TextEditingController(text: widget.data.today);
-  final description = TextEditingController();
-  String? account;
+  late final date = TextEditingController(
+    text: widget.transaction?.date ?? widget.data.today,
+  );
+  late final description = TextEditingController(
+    text: widget.transaction?.description,
+  );
+  late String? account = widget.transaction?.accountId;
   String? message;
   bool saving = false;
   Map<String, String> errors = {};
@@ -411,15 +612,29 @@ class _EntryFormState extends State<EntryForm> {
           'balance': amount.text,
         });
       } else {
-        await widget.api.save('expenses', {
+        final fields = {
           'account_id': account ?? '',
           'amount': amount.text,
           'date': date.text,
           'description': description.text,
-        });
+        };
+        final transaction = widget.transaction;
+        if (transaction == null) {
+          await widget.api.save('expenses', fields);
+        } else {
+          await widget.api.update(
+            'PUT',
+            'transactions/${transaction.id}',
+            fields,
+          );
+        }
       }
     } on SaveError catch (error) {
-      if (mounted) setState(() => errors = error.fields);
+      if (mounted)
+        setState(() {
+          errors = error.fields;
+          message = error.fields['transaction'];
+        });
       return;
     } catch (_) {
       if (mounted)
@@ -456,8 +671,11 @@ class _EntryFormState extends State<EntryForm> {
   @override
   Widget build(BuildContext context) {
     final isAccount = widget.accountMode;
-    return Panel(
-      title: isAccount ? 'Add account' : 'Add expense',
+    final editing = widget.transaction != null;
+    final form = Panel(
+      title: editing
+          ? 'Edit transaction'
+          : (isAccount ? 'Add account' : 'Add expense'),
       child: !isAccount && widget.data.accounts.isEmpty
           ? const Text('An account is needed to add an expense.')
           : AutofillGroup(
@@ -540,12 +758,22 @@ class _EntryFormState extends State<EntryForm> {
                     child: Text(
                       saving
                           ? 'Saving…'
-                          : (isAccount ? 'Save account' : 'Save expense'),
+                          : (editing
+                                ? 'Save changes'
+                                : (isAccount
+                                      ? 'Save account'
+                                      : 'Save expense')),
                     ),
                   ),
+                  if (widget.onCancel != null)
+                    TextButton(
+                      onPressed: saving ? null : widget.onCancel,
+                      child: const Text('Cancel'),
+                    ),
                 ],
               ),
             ),
     );
+    return editing ? PopScope(canPop: !saving, child: form) : form;
   }
 }

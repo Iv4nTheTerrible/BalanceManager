@@ -96,6 +96,10 @@ confirm to erase an entry from the ledger.
 On startup, FastAPI gives existing accounts and transactions stable UUIDs and
 infers opening balances from the saved account balances and active transactions.
 
+Open **Reports** for monthly and annual totals across your accounts. The report
+uses transaction dates and Japan calendar periods. It refreshes from the ledger
+each time you return to Reports, so correcting a date also updates past periods.
+
 FastAPI serves the Flutter build and the JSON API from the same local address.
 The earlier browser page is available at `/classic` and opens by default when
 the Flutter build is missing.

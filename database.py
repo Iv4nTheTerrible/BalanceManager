@@ -335,6 +335,66 @@ def get_total_balance(connection):
     return sum(balance for (balance,) in balances)
 
 
+def get_period_report(connection, year=None, month=None):
+    today = date.fromisoformat(ledger_today())
+    if year is None:
+        year = today.year
+        month = month or today.month
+    start = date(year, month or 1, 1)
+    if start > today:
+        raise ValueError("Choose a report period that has started.")
+
+    if month is None or month == 12:
+        stop = date(year + 1, 1, 1)
+    else:
+        stop = date(year, month + 1, 1)
+    through = min(today, stop - timedelta(days=1))
+    start_text = start.isoformat()
+    through_text = through.isoformat()
+    buckets = {
+        number: {"inflow": 0, "outflow": 0, "opened": 0}
+        for number in range(start.month, through.month + 1)
+    }
+    rows = connection.execute("""
+        SELECT 'opened', opening_balance, opening_date, opening_inferred
+        FROM accounts WHERE kind = 'personal'
+        UNION ALL
+        SELECT transactions.type, transactions.amount, transactions.date, 0
+        FROM transactions JOIN accounts ON accounts.id = transactions.account_id
+        WHERE accounts.kind = 'personal' AND transactions.deleted_at IS NULL
+          AND transactions.type IN ('income', 'expense')
+        """)
+    opening_balance = 0
+    inferred = False
+    undated_count = 0
+    columns = {"income": "inflow", "expense": "outflow", "opened": "opened"}
+    for kind, amount, raw_date, opening_inferred in rows:
+        inferred |= bool(opening_inferred)
+        day = _activity_date(raw_date)
+        if day is None:
+            undated_count += 1
+        elif day < start_text:
+            opening_balance += -amount if kind == "expense" else amount
+        elif day <= through_text:
+            buckets[int(day[5:7])][columns[kind]] += amount
+
+    def summarize(values):
+        return {**values, "net": values["inflow"] - values["outflow"]}
+
+    totals = summarize({key: sum(bucket[key] for bucket in buckets.values()) for key in columns.values()})
+    return {
+        "year": year, "month": month,
+        "current_year": today.year, "current_month": today.month,
+        "through": through_text, "in_progress": today < stop,
+        "opening_balance": opening_balance,
+        "closing_balance": opening_balance + totals["net"] + totals["opened"],
+        "totals": totals,
+        "months": [{"month": number, "totals": summarize(bucket)} for number, bucket in buckets.items()]
+        if month is None else [],
+        "has_inferred_openings": inferred, "undated_count": undated_count,
+    }
+
+
 def get_transaction_by_id(connection, transaction_id, *, deleted=False):
     condition = _transaction_filter(connection, deleted)
     select = TRANSACTION_SELECT.format(uuid_column="")

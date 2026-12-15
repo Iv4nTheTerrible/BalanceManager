@@ -71,7 +71,82 @@ class SaveError implements Exception {
   final Map<String, String> fields;
 }
 
+class ReportTotals {
+  ReportTotals(Map<String, dynamic> data)
+    : inflow = data['inflow'] as String,
+      outflow = data['outflow'] as String,
+      opened = data['opened'] as String,
+      net = data['net'] as String;
+
+  final String inflow;
+  final String outflow;
+  final String opened;
+  final String net;
+}
+
+class MonthReport {
+  MonthReport(Map<String, dynamic> data)
+    : month = data['month'] as int,
+      totals = ReportTotals(data['totals'] as Map<String, dynamic>);
+
+  final int month;
+  final ReportTotals totals;
+}
+
+class LedgerReport {
+  LedgerReport(Map<String, dynamic> data)
+    : year = data['year'] as int,
+      month = data['month'] as int?,
+      currentYear = data['current_year'] as int,
+      currentMonth = data['current_month'] as int,
+      through = DateTime.parse(data['through'] as String),
+      inProgress = data['in_progress'] as bool,
+      openingBalance = data['opening_balance'] as String,
+      closingBalance = data['closing_balance'] as String,
+      totals = ReportTotals(data['totals'] as Map<String, dynamic>),
+      months = (data['months'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(MonthReport.new)
+          .toList(),
+      inferredOpenings = data['has_inferred_openings'] as bool,
+      undatedCount = data['undated_count'] as int;
+
+  final int year;
+  final int? month;
+  final int currentYear;
+  final int currentMonth;
+  final DateTime through;
+  final bool inProgress;
+  final String openingBalance;
+  final String closingBalance;
+  final ReportTotals totals;
+  final List<MonthReport> months;
+  final bool inferredOpenings;
+  final int undatedCount;
+
+  bool get atCurrentPeriod =>
+      year == currentYear && (month == null || month == currentMonth);
+}
+
 class LedgerApi {
+  Future<LedgerReport> loadReport({int? year, int? month}) async {
+    final uri = Uri.base
+        .resolve('/api/reports')
+        .replace(
+          queryParameters: {
+            if (year != null) 'year': '$year',
+            if (month != null) 'month': '$month',
+          },
+        );
+    final response = await http.get(uri);
+    if (response.statusCode != 200) {
+      throw const FormatException('Could not load the report.');
+    }
+    return LedgerReport(
+      jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
+    );
+  }
+
   Future<Ledger> load({bool history = false, bool deleted = false}) async {
     final response = await http.get(
       Uri.base

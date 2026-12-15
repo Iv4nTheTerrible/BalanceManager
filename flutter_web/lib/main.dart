@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'ledger.dart';
+import 'reports.dart';
 
 const forest = Color(0xff153d30);
 const paper = Color(0xfff4f6f2);
@@ -41,7 +42,15 @@ class LedgerScreen extends StatefulWidget {
   State<LedgerScreen> createState() => _LedgerScreenState();
 }
 
-enum LedgerView { dashboard, accounts, transactions }
+enum LedgerView {
+  dashboard('Dashboard'),
+  transactions('Transactions'),
+  accounts('Accounts'),
+  reports('Reports');
+
+  const LedgerView(this.label);
+  final String label;
+}
 
 enum TransactionAction { edit, delete, restore, permanentlyDelete }
 
@@ -53,6 +62,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
       : LedgerView.dashboard;
   bool showTrash = false;
   bool changingDeletion = false;
+  int ledgerRevision = 0;
 
   void loadLedger() {
     ledger = api.load(
@@ -62,7 +72,12 @@ class _LedgerScreenState extends State<LedgerScreen> {
   }
 
   void reload() {
-    if (mounted) setState(loadLedger);
+    if (mounted) {
+      setState(() {
+        ledgerRevision++;
+        if (view != LedgerView.reports) loadLedger();
+      });
+    }
   }
 
   Future<void> edit(Transaction transaction, Ledger data) async {
@@ -208,27 +223,33 @@ class _LedgerScreenState extends State<LedgerScreen> {
                       'BalanceManager',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    SegmentedButton<LedgerView>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(
-                          value: LedgerView.dashboard,
-                          label: Text('Dashboard'),
-                        ),
-                        ButtonSegment(
-                          value: LedgerView.transactions,
-                          label: Text('Transactions'),
-                        ),
-                        ButtonSegment(
-                          value: LedgerView.accounts,
-                          label: Text('Accounts'),
-                        ),
+                    Wrap(
+                      children: [
+                        for (final destination in LedgerView.values)
+                          Semantics(
+                            selected: destination == view,
+                            child: TextButton(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                backgroundColor: destination == view
+                                    ? Theme.of(
+                                        context,
+                                      ).colorScheme.secondaryContainer
+                                    : null,
+                              ),
+                              onPressed: () {
+                                if (destination == view) return;
+                                setState(() {
+                                  view = destination;
+                                  if (view != LedgerView.reports) loadLedger();
+                                });
+                              },
+                              child: Text(destination.label),
+                            ),
+                          ),
                       ],
-                      selected: {view},
-                      onSelectionChanged: (selected) => setState(() {
-                        view = selected.single;
-                        loadLedger();
-                      }),
                     ),
                   ],
                 ),
@@ -236,97 +257,111 @@ class _LedgerScreenState extends State<LedgerScreen> {
             ),
           ),
           Expanded(
-            child: FutureBuilder<Ledger>(
-              future: ledger,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(
-                    child: CircularProgressIndicator(
-                      semanticsLabel: 'Loading balances',
-                    ),
-                  );
-                }
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Could not load BalanceManager.'),
-                        TextButton(
-                          onPressed: reload,
-                          child: const Text('Retry'),
+            child: IndexedStack(
+              index: view == LedgerView.reports ? 1 : 0,
+              sizing: StackFit.expand,
+              children: [
+                FutureBuilder<Ledger>(
+                  future: ledger,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          semanticsLabel: 'Loading balances',
                         ),
-                      ],
-                    ),
-                  );
-                }
-                final data = snapshot.requireData;
-                final showAccounts = view == LedgerView.accounts;
-                final history = view == LedgerView.transactions;
-                final transactions = TransactionList(
-                  transactions: data.transactions,
-                  title: history
-                      ? (showTrash ? 'Trash' : 'Transactions')
-                      : 'Recent transactions',
-                  showTrash: history && showTrash,
-                  onAction: (action, transaction) =>
-                      transactionAction(action, transaction, data),
-                );
-                final form = EntryForm(
-                  key: ValueKey(showAccounts),
-                  accountMode: showAccounts,
-                  data: data,
-                  api: api,
-                  onSaved: reload,
-                );
-                return SingleChildScrollView(
-                  child: Frame(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Column(
-                        children: [
-                          if (view == LedgerView.dashboard) ...[
-                            BalancePanel(balance: data.balance),
-                            const SizedBox(height: 20),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Could not load BalanceManager.'),
+                            TextButton(
+                              onPressed: reload,
+                              child: const Text('Retry'),
+                            ),
                           ],
-                          if (history) ...[
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: SegmentedButton<bool>(
-                                showSelectedIcon: false,
-                                segments: const [
-                                  ButtonSegment(
-                                    value: false,
-                                    label: Text('Active'),
+                        ),
+                      );
+                    }
+                    final data = snapshot.requireData;
+                    final showAccounts = view == LedgerView.accounts;
+                    final history = view == LedgerView.transactions;
+                    final transactions = TransactionList(
+                      transactions: data.transactions,
+                      title: history
+                          ? (showTrash ? 'Trash' : 'Transactions')
+                          : 'Recent transactions',
+                      showTrash: history && showTrash,
+                      onAction: (action, transaction) =>
+                          transactionAction(action, transaction, data),
+                    );
+                    final form = EntryForm(
+                      key: ValueKey(showAccounts),
+                      accountMode: showAccounts,
+                      data: data,
+                      api: api,
+                      onSaved: reload,
+                    );
+                    return SingleChildScrollView(
+                      child: Frame(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Column(
+                            children: [
+                              if (view == LedgerView.dashboard) ...[
+                                BalancePanel(balance: data.balance),
+                                const SizedBox(height: 20),
+                              ],
+                              if (history) ...[
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: SegmentedButton<bool>(
+                                    showSelectedIcon: false,
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: false,
+                                        label: Text('Active'),
+                                      ),
+                                      ButtonSegment(
+                                        value: true,
+                                        label: Text('Trash'),
+                                      ),
+                                    ],
+                                    selected: {showTrash},
+                                    onSelectionChanged: (selected) =>
+                                        setState(() {
+                                          showTrash = selected.single;
+                                          loadLedger();
+                                        }),
                                   ),
-                                  ButtonSegment(
-                                    value: true,
-                                    label: Text('Trash'),
-                                  ),
-                                ],
-                                selected: {showTrash},
-                                onSelectionChanged: (selected) => setState(() {
-                                  showTrash = selected.single;
-                                  loadLedger();
-                                }),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            transactions,
-                          ] else
-                            Panels(
-                              first: showAccounts
-                                  ? AccountList(data.accounts)
-                                  : form,
-                              second: showAccounts ? form : transactions,
-                              accountMode: showAccounts,
-                            ),
-                        ],
+                                ),
+                                const SizedBox(height: 16),
+                                transactions,
+                              ] else
+                                Panels(
+                                  first: showAccounts
+                                      ? AccountList(data.accounts)
+                                      : form,
+                                  second: showAccounts ? form : transactions,
+                                  accountMode: showAccounts,
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
+                    );
+                  },
+                ),
+                Frame(
+                  child: ReportsScreen(
+                    api: api,
+                    active: view == LedgerView.reports,
+                    ledgerRevision: ledgerRevision,
                   ),
-                );
-              },
+                ),
+              ],
             ),
           ),
         ],

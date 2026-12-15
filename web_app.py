@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Form, HTTPException, Path as PathParam, Request
+from fastapi import FastAPI, Form, HTTPException, Path as PathParam, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -15,6 +15,7 @@ from database import (
     connect_web_database,
     delete_transaction_by_id,
     get_account_by_id,
+    get_period_report,
     get_recent_transactions,
     get_total_balance,
     get_transaction_by_id,
@@ -183,6 +184,24 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
                 "transactions": [transaction_json(row) for row in rows],
             }
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/reports")
+    def report_data(
+        year: Annotated[int | None, Query(ge=1, le=9998)] = None,
+        month: Annotated[int | None, Query(ge=1, le=12)] = None,
+    ):
+        try:
+            with closing(connect_web_database(database_path)) as connection:
+                report = get_period_report(connection, year, month)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+        report["opening_balance"] = str(report["opening_balance"])
+        report["closing_balance"] = str(report["closing_balance"])
+        report["totals"] = {key: str(value) for key, value in report["totals"].items()}
+        for row in report["months"]:
+            row["totals"] = {key: str(value) for key, value in row["totals"].items()}
+        return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/expenses", status_code=204)
     def add_expense_data(fields: TransactionFields):

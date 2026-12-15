@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import database
 
@@ -254,3 +255,63 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"{path}/permanent").status_code, 404)
         self.assertEqual(self.client.get("/api/dashboard?history=true&deleted=true").json()["transactions"], [])
         self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "5000")
+
+    @patch("database.ledger_today", return_value="2026-12-15")
+    def test_correction_updates_both_months_and_years(self, clock):
+        with closing(database.connect_web_database(self.path)) as connection, connection:
+            connection.execute("UPDATE accounts SET opening_date = '2025-10-01'")
+        fields = {"kind": "income", "account_id": str(self.cash), "amount": "2500", "date": "2025-12-31"}
+        self.assertEqual(self.client.post("/api/transactions", json=fields).status_code, 204)
+        transaction = self.client.get("/api/dashboard").json()["transactions"][0]
+        path = f'/api/transactions/{transaction["id"]}'
+
+        def income(period):
+            return self.client.get(f"/api/reports?{period}").json()["totals"]["inflow"]
+
+        self.assertEqual(income("year=2025&month=12"), "2500")
+        self.assertEqual(income("year=2025"), "2500")
+        update = self.client.put(path, json=fields | {"date": "2026-01-01"})
+        self.assertEqual(update.status_code, 204)
+        self.assertEqual(income("year=2025&month=12"), "0")
+        self.assertEqual(income("year=2025"), "0")
+        self.assertEqual(income("year=2026&month=1"), "2500")
+        annual = self.client.get("/api/reports?year=2026").json()
+        self.assertEqual(annual["closing_balance"], "7500")
+        self.assertEqual(annual["months"][0]["totals"]["inflow"], "2500")
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        self.assertEqual(income("year=2026"), "0")
+        self.assertEqual(self.client.post(f"{path}/restore").status_code, 204)
+        self.assertEqual(income("year=2026"), "2500")
+
+    @patch("database.ledger_today", return_value="2026-12-15")
+    def test_report_calculates_openings_and_excludes_nonreportable_entries(self, clock):
+        with closing(database.connect_web_database(self.path)) as connection, connection:
+            connection.execute("UPDATE accounts SET opening_date = '2026-11-25', opening_inferred = 1")
+            database.insert_account(connection, "Wallet", 1000)
+            database.insert_transaction(connection, "income", 500, "Pay", "2026/12/02 10:00", self.cash)
+            database.insert_transaction(connection, "expense", 200, "Lunch", "2026-12-10", self.cash)
+            database.insert_transaction(connection, "income", 700, "Later", "2026-12-20", self.cash)
+            database.insert_transaction(connection, "income", 100, "Unknown", "?", self.cash)
+            database.insert_transaction(connection, "for_others", 900, "Other", "2026-12-04")
+            trashed = database.insert_transaction(connection, "expense", 300, "Trash", "2026-12-04", self.cash)
+            database.delete_transaction_by_id(connection, trashed)
+        response = self.client.get("/api/reports")
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertEqual(report["opening_balance"], "5000")
+        self.assertEqual(report["closing_balance"], "6300")
+        self.assertEqual(report["totals"], {"inflow": "500", "outflow": "200", "opened": "1000", "net": "300"})
+        self.assertEqual(report["through"], "2026-12-15")
+        self.assertTrue(report["in_progress"])
+        self.assertTrue(report["has_inferred_openings"])
+        self.assertEqual(report["undated_count"], 1)
+
+    @patch("database.ledger_today", return_value="2026-07-12")
+    def test_report_bounds_and_empty_periods(self, clock):
+        annual = self.client.get("/api/reports?year=2026").json()
+        self.assertEqual([row["month"] for row in annual["months"]], list(range(1, 8)))
+        self.assertEqual(self.client.get("/api/reports?year=2026&month=8").status_code, 422)
+        self.assertEqual(self.client.get("/api/reports?year=2025&month=13").status_code, 422)
+        empty = self.client.get("/api/reports?year=2025&month=1").json()
+        self.assertFalse(empty["in_progress"])
+        self.assertEqual(empty["closing_balance"], "0")

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% set current_page = 'accounts' %}
+{% block title %}Accounts · BalanceManager{% endblock %}
+{% block content %}
+    <main class="shell dashboard">
+        <div class="details account-details">
+            <section class="panel account-list" aria-labelledby="accounts-heading">
+                <h2 id="accounts-heading">Accounts</h2>
+                {% if accounts %}
+                <ul class="account-rows">
+                    {% for account_id, name, balance, kind in accounts %}
+                    <li>
+                        <div>
+                            <span class="account-name">{{ name }}</span>
+                            {% if kind == 'record_only' %}<span class="account-kind">Record only</span>{% endif %}
+                        </div>
+                        <span class="account-balance">{{ '−' if balance < 0 else '' }}¥{{ '{:,}'.format(balance|abs) }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="empty">No accounts yet.</p>
+                {% endif %}
+            </section>
+
+            <section class="panel" aria-labelledby="add-account-heading">
+                <h2 id="add-account-heading">Add account</h2>
+                <form action="{{ url_for('add_account') }}" method="post">
+                    <div class="field">
+                        <label for="name">Account name</label>
+                        <input id="name" name="name" placeholder="Bank or wallet name" required value="{{ values.name }}"
+                               {% if errors.name %}aria-invalid="true" aria-describedby="name-error"{% endif %}>
+                        {% if errors.name %}<p class="field-error" id="name-error" role="alert">{{ errors.name }}</p>{% endif %}
+                    </div>
+                    <div class="field">
+                        <label for="balance">Starting balance (¥)</label>
+                        <input id="balance" name="balance" type="number" step="1" required value="{{ values.balance }}"
+                               {% if errors.balance %}aria-invalid="true" aria-describedby="balance-error"{% endif %}>
+                        {% if errors.balance %}<p class="field-error" id="balance-error" role="alert">{{ errors.balance }}</p>{% endif %}
+                    </div>
+                    <button type="submit">Save account</button>
+                </form>
+            </section>
+        </div>
+    </main>
+{% endblock %}

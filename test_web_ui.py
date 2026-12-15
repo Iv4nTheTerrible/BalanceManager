@@ -81,3 +81,47 @@ class WebPageTests(unittest.TestCase):
             with TestClient(create_app(missing)):
                 pass
         self.assertFalse(missing.exists())
+
+    def test_creates_account_and_includes_its_balance_in_dashboard(self):
+        page = self.client.get("/accounts")
+        self.assertIn("¥5,000", page.text)
+        self.assertIn("Record only", page.text)
+        saved = self.client.post(
+            "/accounts", data={"name": "My bank", "balance": "7500"}, follow_redirects=False
+        )
+        self.assertEqual(saved.status_code, 303)
+        account_page = self.client.get(saved.headers["Location"])
+        self.assertIn("My bank", account_page.text)
+        self.assertIn("¥7,500", account_page.text)
+        dashboard = self.client.get("/")
+        self.assertIn("¥12,500", dashboard.text)
+        self.assertIn("My bank", dashboard.text)
+
+        with closing(database.connect_web_database(self.path)) as connection:
+            bank_id = next(row[0] for row in database.get_web_accounts(connection) if row[1] == "My bank")
+            self.assertEqual(database.get_recent_transactions(connection), [])
+        self.assertEqual(self.expense(account_id=str(bank_id)).status_code, 303)
+        self.assertIn("¥6,500", self.client.get("/accounts").text)
+        self.assertIn("¥11,500", self.client.get("/").text)
+
+    def test_rejects_invalid_and_duplicate_accounts(self):
+        for name, balance, message in (
+            ("  ", "0", "Enter an account name."),
+            ("CASH", "123", "An account with this name already exists."),
+            ("Wallet", "12.5", "Enter a starting balance in whole yen"),
+        ):
+            with self.subTest(name=name, balance=balance):
+                response = self.client.post("/accounts", data={"name": name, "balance": balance})
+                self.assertEqual(response.status_code, 422)
+                self.assertIn(message, response.text)
+        with closing(database.connect_web_database(self.path)) as connection:
+            self.assertEqual(len(database.get_web_accounts(connection)), 2)
+
+    def test_starting_balance_accepts_zero_and_negative_whole_yen(self):
+        for name, balance in (("Wallet", "0"), ("Overdrawn bank", "-200")):
+            response = self.client.post(
+                "/accounts", data={"name": name, "balance": balance}, follow_redirects=False
+            )
+            self.assertEqual(response.status_code, 303)
+        self.assertIn("−¥200", self.client.get("/accounts").text)
+        self.assertIn("¥4,800", self.client.get("/").text)

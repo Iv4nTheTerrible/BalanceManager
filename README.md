@@ -69,6 +69,10 @@ Open [BalanceManager](http://127.0.0.1:8000) to view the total and add expenses.
 Choose **Payments for others** to record an expense paid with someone else's
 money.
 
+Open **Accounts** to see individual balances and add a bank account or wallet
+with its starting balance in whole yen. The new account is available in the
+expense form immediately.
+
 ## Local data
 
 Transactions are stored in `balance_manager.db` on the user's computer. This file is ignored by Git so personal financial information is not accidentally committed to the repository.

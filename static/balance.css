@@ -16,6 +16,11 @@ body { line-height: 1.5; }
 .shell { width: min(100% - 3rem, 72rem); margin-inline: auto; }
 .site-header { background: #fff; border-bottom: 1px solid var(--border); padding-block: 1.125rem; }
 .site-header h1 { font-size: 1.125rem; letter-spacing: -.035em; }
+.site-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; }
+.site-nav { display: flex; flex-wrap: wrap; gap: .25rem; }
+.site-nav a { color: var(--muted); padding: .35rem .6rem; border-radius: .4rem; text-decoration: none; font-size: .875rem; font-weight: 650; }
+.site-nav a:hover, .site-nav a[aria-current="page"] { background: #e6eee7; color: var(--accent); }
+.site-nav a:focus-visible { outline: 2px solid #287b63; outline-offset: 2px; }
 .dashboard { padding-block: 2rem 3rem; }
 
 .balance {
@@ -60,6 +65,12 @@ th:last-child, td:last-child { padding-right: 0; text-align: right; }
 tbody tr:last-child td { border-bottom: 0; }
 .transaction-amount { font-weight: 650; font-variant-numeric: tabular-nums; }
 .empty { margin-bottom: .35rem; }
+.account-details { margin-top: 0; grid-template-columns: minmax(0, 1.65fr) minmax(0, .85fr); }
+.account-rows { list-style: none; margin: 0; padding: 0; }
+.account-rows li { display: flex; justify-content: space-between; align-items: start; gap: .75rem; padding-block: .8rem; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.account-name, .account-balance { font-weight: 650; }
+.account-balance { text-align: right; font-variant-numeric: tabular-nums; }
+.account-kind { display: block; color: var(--muted); font-size: .82rem; }
 
 @media (max-width: 52rem) {
     .details { grid-template-columns: minmax(0, 1fr); }

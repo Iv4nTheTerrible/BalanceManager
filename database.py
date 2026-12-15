@@ -196,11 +196,12 @@ def get_web_accounts(connection):
 
 
 def get_total_balance(connection):
-    return connection.execute("""
-        SELECT COALESCE(SUM(balance), 0)
+    balances = connection.execute("""
+        SELECT balance
         FROM accounts
         WHERE kind = 'personal'
-        """).fetchone()[0]
+        """)
+    return sum(balance for (balance,) in balances)
 
 
 def get_transaction_by_id(connection, transaction_id):

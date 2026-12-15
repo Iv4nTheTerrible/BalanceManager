@@ -17,6 +17,7 @@ from database import (
     get_recent_transactions,
     get_total_balance,
     get_web_accounts,
+    insert_account,
     insert_transaction,
 )
 
@@ -31,6 +32,11 @@ class ExpenseFields(BaseModel):
     amount: str = ""
     date: str = ""
     description: str = ""
+
+
+class AccountFields(BaseModel):
+    name: str = ""
+    balance: str = ""
 
 
 def whole_yen(text):
@@ -76,6 +82,24 @@ def save_expense(connection, fields):
             errors["account_id"] = "Choose an existing account."
         else:
             errors["amount"] = "This expense would put the account balance outside the supported range."
+    return errors
+
+
+def save_account(connection, fields):
+    balance = whole_yen(fields.balance)
+    errors = {}
+    if not fields.name.strip():
+        errors["name"] = "Enter an account name."
+    if balance is None:
+        errors["balance"] = "Enter a starting balance in whole yen within the supported range."
+    if errors:
+        return errors
+
+    try:
+        with connection:
+            insert_account(connection, fields.name, balance)
+    except sqlite3.IntegrityError:
+        errors["name"] = "An account with this name already exists."
     return errors
 
 
@@ -134,6 +158,37 @@ def create_app(database_path=WEB_DATABASE_PATH):
                 return render_page(request, connection, fields.model_dump(), errors, status_code=422)
 
         return RedirectResponse(url=request.url_for("dashboard"), status_code=303)
+
+    def render_accounts(request, connection, values, errors=None):
+        return templates.TemplateResponse(
+            request=request,
+            name="accounts.html",
+            context={
+                "accounts": get_web_accounts(connection),
+                "values": values,
+                "errors": errors or {},
+            },
+            status_code=422 if errors else 200,
+        )
+
+    @app.get("/accounts", response_class=HTMLResponse)
+    def accounts_page(request: Request):
+        with closing(connect_web_database(database_path)) as connection:
+            return render_accounts(request, connection, {"name": "", "balance": "0"})
+
+    @app.post("/accounts", response_class=HTMLResponse)
+    def add_account(
+        request: Request,
+        name: Annotated[str, Form()] = "",
+        balance: Annotated[str, Form()] = "",
+    ):
+        fields = AccountFields(name=name, balance=balance)
+        with closing(connect_web_database(database_path)) as connection:
+            errors = save_account(connection, fields)
+            if errors:
+                return render_accounts(request, connection, fields.model_dump(), errors)
+
+        return RedirectResponse(url=request.url_for("accounts_page"), status_code=303)
 
     return app
 

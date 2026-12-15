@@ -8,8 +8,12 @@
 </head>
 <body>
     <header class="site-header">
-        <div class="shell">
+        <div class="shell site-bar">
             <h1>BalanceManager</h1>
+            <nav class="site-nav" aria-label="Main navigation">
+                <a href="{{ url_for('dashboard') }}" {% if current_page == 'dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+                <a href="{{ url_for('accounts_page') }}" {% if current_page == 'accounts' %}aria-current="page"{% endif %}>Accounts</a>
+            </nav>
         </div>
     </header>
     {% block content %}{% endblock %}

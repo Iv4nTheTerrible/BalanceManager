@@ -1,0 +1,551 @@
+import 'package:flutter/material.dart';
+
+import 'ledger.dart';
+
+const forest = Color(0xff153d30);
+const paper = Color(0xfff4f6f2);
+const border = Color(0xffdce4dc);
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized().ensureSemantics();
+  runApp(const BalanceManager());
+}
+
+class BalanceManager extends StatelessWidget {
+  const BalanceManager({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'BalanceManager',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      fontFamily: 'BalanceManager Roboto',
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: forest,
+        surface: Colors.white,
+      ),
+      scaffoldBackgroundColor: paper,
+      inputDecorationTheme: const InputDecorationTheme(
+        border: OutlineInputBorder(),
+        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      ),
+    ),
+    home: const LedgerScreen(),
+  );
+}
+
+class LedgerScreen extends StatefulWidget {
+  const LedgerScreen({super.key});
+
+  @override
+  State<LedgerScreen> createState() => _LedgerScreenState();
+}
+
+class _LedgerScreenState extends State<LedgerScreen> {
+  final api = LedgerApi();
+  late Future<Ledger> ledger = api.load();
+  bool showAccounts = Uri.base.fragment == 'accounts';
+
+  void reload() {
+    if (mounted) setState(() => ledger = api.load());
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Column(
+        children: [
+          ColoredBox(
+            color: Colors.white,
+            child: Frame(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      'BalanceManager',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('Dashboard')),
+                        ButtonSegment(value: true, label: Text('Accounts')),
+                      ],
+                      selected: {showAccounts},
+                      onSelectionChanged: (selected) =>
+                          setState(() => showAccounts = selected.single),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder<Ledger>(
+              future: ledger,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      semanticsLabel: 'Loading balances',
+                    ),
+                  );
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Could not load BalanceManager.'),
+                        TextButton(
+                          onPressed: reload,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final data = snapshot.requireData;
+                final form = EntryForm(
+                  key: ValueKey(showAccounts),
+                  accountMode: showAccounts,
+                  data: data,
+                  api: api,
+                  onSaved: reload,
+                );
+                return SingleChildScrollView(
+                  child: Frame(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Column(
+                        children: [
+                          if (!showAccounts) ...[
+                            BalancePanel(balance: data.balance),
+                            const SizedBox(height: 20),
+                          ],
+                          Panels(
+                            first: showAccounts
+                                ? AccountList(data.accounts)
+                                : form,
+                            second: showAccounts
+                                ? form
+                                : RecentTransactions(data.transactions),
+                            accountMode: showAccounts,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class Frame extends StatelessWidget {
+  const Frame({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 1168),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    ),
+  );
+}
+
+class Panels extends StatelessWidget {
+  const Panels({
+    super.key,
+    required this.first,
+    required this.second,
+    required this.accountMode,
+  });
+
+  final Widget first;
+  final Widget second;
+  final bool accountMode;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth < 760) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [first, const SizedBox(height: 20), second],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: accountMode ? 5 : 3, child: first),
+          const SizedBox(width: 20),
+          Expanded(flex: accountMode ? 3 : 5, child: second),
+        ],
+      );
+    },
+  );
+}
+
+class BalancePanel extends StatelessWidget {
+  const BalancePanel({super.key, required this.balance});
+
+  final String balance;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(28),
+    decoration: BoxDecoration(
+      color: forest,
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Total balance', style: TextStyle(color: Color(0xffcae0d3))),
+        const SizedBox(height: 6),
+        Text(
+          yen(balance),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 42,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class Panel extends StatelessWidget {
+  const Panel({super.key, required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: border),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+        ),
+        const SizedBox(height: 18),
+        child,
+      ],
+    ),
+  );
+}
+
+class AccountList extends StatelessWidget {
+  const AccountList(this.accounts, {super.key});
+
+  final List<Account> accounts;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    title: 'Account balances',
+    child: accounts.isEmpty
+        ? const Text('No accounts yet.')
+        : Column(
+            children: [
+              for (final account in accounts)
+                LedgerRow(
+                  account.name,
+                  account.recordOnly ? 'Record only' : '',
+                  yen(account.balance),
+                ),
+            ],
+          ),
+  );
+}
+
+class RecentTransactions extends StatelessWidget {
+  const RecentTransactions(this.transactions, {super.key});
+
+  final List<Transaction> transactions;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    title: 'Recent transactions',
+    child: transactions.isEmpty
+        ? const Text('No transactions yet.')
+        : Column(
+            children: [
+              for (final transaction in transactions)
+                LedgerRow(
+                  transaction.description.isEmpty
+                      ? (transaction.expense ? 'Expense' : 'Income')
+                      : transaction.description,
+                  '${transaction.account} · ${transaction.date}',
+                  '${transaction.expense ? '−' : '+'}${yen(transaction.amount)}',
+                ),
+            ],
+          ),
+  );
+}
+
+class LedgerRow extends StatelessWidget {
+  const LedgerRow(this.label, this.detail, this.amount, {super.key});
+
+  final String label;
+  final String detail;
+  final String amount;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const Divider(height: 1, color: border),
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  if (detail.isNotEmpty)
+                    Text(detail, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Text(
+                  amount,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class EntryForm extends StatefulWidget {
+  const EntryForm({
+    super.key,
+    required this.accountMode,
+    required this.data,
+    required this.api,
+    required this.onSaved,
+  });
+
+  final bool accountMode;
+  final Ledger data;
+  final LedgerApi api;
+  final VoidCallback onSaved;
+
+  @override
+  State<EntryForm> createState() => _EntryFormState();
+}
+
+class _EntryFormState extends State<EntryForm> {
+  final name = TextEditingController();
+  late final amount = TextEditingController(
+    text: widget.accountMode ? '0' : '',
+  );
+  late final date = TextEditingController(text: widget.data.today);
+  final description = TextEditingController();
+  String? account;
+  String? message;
+  bool saving = false;
+  Map<String, String> errors = {};
+
+  @override
+  void dispose() {
+    name.dispose();
+    amount.dispose();
+    date.dispose();
+    description.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (saving) return;
+    final onSaved = widget.onSaved;
+    setState(() {
+      saving = true;
+      errors = {};
+      message = null;
+    });
+    try {
+      if (widget.accountMode) {
+        await widget.api.save('accounts', {
+          'name': name.text,
+          'balance': amount.text,
+        });
+      } else {
+        await widget.api.save('expenses', {
+          'account_id': account ?? '',
+          'amount': amount.text,
+          'date': date.text,
+          'description': description.text,
+        });
+      }
+    } on SaveError catch (error) {
+      if (mounted) setState(() => errors = error.fields);
+      return;
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => message =
+              'Could not confirm the save. Check your records before trying again.',
+        );
+      return;
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+    onSaved();
+  }
+
+  Future<void> pickDate() async {
+    final firstDate = DateTime(1);
+    final lastDate = DateTime(9999, 12, 31);
+    final typed = DateTime.tryParse(date.text);
+    final selected = await showDatePicker(
+      context: context,
+      firstDate: firstDate,
+      lastDate: lastDate,
+      initialDate:
+          typed != null &&
+              !typed.isBefore(firstDate) &&
+              !typed.isAfter(lastDate)
+          ? typed
+          : DateTime.parse(widget.data.today),
+    );
+    if (mounted && selected != null)
+      date.text = selected.toIso8601String().split('T').first;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isAccount = widget.accountMode;
+    return Panel(
+      title: isAccount ? 'Add account' : 'Add expense',
+      child: !isAccount && widget.data.accounts.isEmpty
+          ? const Text('An account is needed to add an expense.')
+          : AutofillGroup(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 16,
+                children: [
+                  if (isAccount)
+                    TextField(
+                      controller: name,
+                      enabled: !saving,
+                      decoration: InputDecoration(
+                        labelText: 'Account name',
+                        errorText: errors['name'],
+                      ),
+                    )
+                  else
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: account,
+                      items: [
+                        for (final choice in widget.data.accounts)
+                          DropdownMenuItem(
+                            value: choice.id,
+                            child: Text(
+                              choice.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: saving
+                          ? null
+                          : (value) => setState(() => account = value),
+                      decoration: InputDecoration(
+                        labelText: 'Account',
+                        errorText: errors['account_id'],
+                      ),
+                    ),
+                  TextField(
+                    controller: amount,
+                    enabled: !saving,
+                    keyboardType: TextInputType.numberWithOptions(
+                      signed: isAccount,
+                    ),
+                    onSubmitted: (_) => save(),
+                    decoration: InputDecoration(
+                      labelText: isAccount
+                          ? 'Starting balance (¥)'
+                          : 'Amount (¥)',
+                      errorText: errors[isAccount ? 'balance' : 'amount'],
+                    ),
+                  ),
+                  if (!isAccount) ...[
+                    TextField(
+                      controller: date,
+                      enabled: !saving,
+                      decoration: InputDecoration(
+                        labelText: 'Date (YYYY-MM-DD)',
+                        errorText: errors['date'],
+                        suffixIcon: IconButton(
+                          tooltip: 'Choose date',
+                          onPressed: saving ? null : pickDate,
+                          icon: const Icon(Icons.calendar_today_outlined),
+                        ),
+                      ),
+                    ),
+                    TextField(
+                      controller: description,
+                      enabled: !saving,
+                      onSubmitted: (_) => save(),
+                      decoration: const InputDecoration(
+                        labelText: 'Description (optional)',
+                      ),
+                    ),
+                  ],
+                  if (message != null)
+                    Semantics(liveRegion: true, child: Text(message!)),
+                  FilledButton(
+                    onPressed: saving ? null : save,
+                    child: Text(
+                      saving
+                          ? 'Saving…'
+                          : (isAccount ? 'Save account' : 'Save expense'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+}

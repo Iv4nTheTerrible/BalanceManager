@@ -1,16 +1,69 @@
 import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 
-def create_transaction_table(connection):
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS transactions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT NOT NULL,
-            amount INTEGER NOT NULL,
-            description TEXT NOT NULL,
-            date TEXT NOT NULL
+WEB_DATABASE_PATH = Path(__file__).with_name("balance_manager_v2.db")
+WEB_SCHEMA_VERSION = 2
+
+
+def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
+    if type(cash) is not int or not 0 <= cash <= 2**63 - 1:
+        raise ValueError(
+            "Starting cash must be a nonnegative whole-yen amount within SQLite's integer range."
         )
-        """)
+
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("BEGIN IMMEDIATE")
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version == WEB_SCHEMA_VERSION:
+            return False
+        existing_schema = connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        if version != 0 or existing_schema:
+            raise ValueError("Choose a new file for the web database.")
+
+        connection.execute("""
+            CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                balance INTEGER NOT NULL CHECK (typeof(balance) = 'integer'),
+                kind TEXT NOT NULL DEFAULT 'personal'
+                    CHECK (kind IN ('personal', 'record_only')),
+                CHECK (kind = 'personal' OR balance = 0)
+            )
+            """)
+        connection.execute("""
+            CREATE TABLE transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
+                amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer' AND amount >= 0),
+                description TEXT NOT NULL,
+                date TEXT NOT NULL,
+                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT
+            )
+            """)
+        connection.executemany(
+            "INSERT INTO accounts (name, balance, kind) VALUES (?, ?, ?)",
+            [("Cash", cash, "personal"), ("Payments for others", 0, "record_only")],
+        )
+        connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
+    return True
+
+
+def connect_web_database(database_path=WEB_DATABASE_PATH):
+    """Open an initialized web database without creating a database file."""
+    uri = Path(database_path).resolve().as_uri() + "?mode=rw"
+    connection = sqlite3.connect(uri, uri=True)
+    try:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version != WEB_SCHEMA_VERSION:
+            raise ValueError("Initialize the web database before opening it.")
+        connection.execute("PRAGMA foreign_keys = ON")
+    except Exception:
+        connection.close()
+        raise
+    return connection
 
 
 def create_account_table(connection):
@@ -23,11 +76,52 @@ def create_account_table(connection):
         """)
 
 
+def create_transaction_table(connection):
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            type TEXT NOT NULL,
+            amount INTEGER NOT NULL,
+            description TEXT NOT NULL,
+            date TEXT NOT NULL,
+            account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL
+        )
+        """)
+
+    columns = {
+        column[1]
+        for column in connection.execute("PRAGMA table_info(transactions)").fetchall()
+    }
+    if "account_id" not in columns:
+        connection.execute("""
+            ALTER TABLE transactions
+            ADD COLUMN account_id INTEGER
+                REFERENCES accounts(id) ON DELETE SET NULL
+            """)
+
+
 def connect_database(database_path="balance_manager.db"):
     connection = sqlite3.connect(database_path)
-    create_transaction_table(connection)
+    connection.execute("PRAGMA foreign_keys = ON")
     create_account_table(connection)
+    create_transaction_table(connection)
+    connection.commit()
     return connection
+
+
+def transaction_balance_change(transaction_type, amount):
+    if transaction_type == "expense":
+        return -amount
+    return amount
+
+
+@contextmanager
+def _transaction_edit(connection):
+    # Acquire the write lock before reading the old balance effect.
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    with connection:
+        yield
 
 
 def insert_transaction(
@@ -36,48 +130,153 @@ def insert_transaction(
     amount,
     description,
     date,
+    account_id=None,
 ):
-    cursor = connection.execute(
-        """
-        INSERT INTO transactions (
-            type,
-            amount,
-            description,
-            date
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO transactions (
+                type,
+                amount,
+                description,
+                date,
+                account_id
+            )
+            VALUES (?,?,?,?,?)
+            """,
+            (
+                transaction_type,
+                amount,
+                description,
+                date,
+                account_id,
+            ),
         )
-        VALUES (?,?,?,?)
-        """,
-        (
-            transaction_type,
-            amount,
-            description,
-            date,
-        ),
-    )
+        if account_id is not None:
+            change = transaction_balance_change(transaction_type, amount)
+            if not adjust_account_balance(connection, account_id, change):
+                raise sqlite3.IntegrityError("The selected account does not exist.")
 
-    connection.commit()
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+
     return cursor.lastrowid
 
 
-def get_transactions(connection):
+def get_transactions(connection, limit=-1):
     return connection.execute("""
         SELECT
-            id, type, amount, description, date
-        FROM
-            transactions
+            transactions.id,
+            transactions.type,
+            transactions.amount,
+            transactions.description,
+            transactions.date,
+            transactions.account_id,
+            accounts.name
+        FROM transactions
+        LEFT JOIN accounts
+            ON transactions.account_id = accounts.id
         ORDER BY
-            id DESC""").fetchall()
+            transactions.id DESC
+        LIMIT ?""", (limit,)).fetchall()
+
+
+def get_recent_transactions(connection):
+    return get_transactions(connection, limit=10)
+
+
+def get_web_accounts(connection):
+    return connection.execute("""
+        SELECT id, name, balance, kind
+        FROM accounts
+        ORDER BY id
+        """).fetchall()
+
+
+def get_total_balance(connection):
+    balances = connection.execute("""
+        SELECT balance
+        FROM accounts
+        WHERE kind = 'personal'
+        """)
+    return sum(balance for (balance,) in balances)
 
 
 def get_transaction_by_id(connection, transaction_id):
     return connection.execute(
         """
-        SELECT id, type, amount, description, date
+        SELECT
+            transactions.id,
+            transactions.type,
+            transactions.amount,
+            transactions.description,
+            transactions.date,
+            transactions.account_id,
+            accounts.name
         FROM transactions
-        WHERE id = ?
+        LEFT JOIN accounts
+            ON transactions.account_id = accounts.id
+        WHERE transactions.id = ?
         """,
         (transaction_id,),
     ).fetchone()
+
+
+def update_transaction(
+    connection,
+    transaction_id,
+    transaction_type,
+    amount,
+    description,
+    date,
+    account_id=None,
+):
+    with _transaction_edit(connection):
+        old_transaction = get_transaction_by_id(connection, transaction_id)
+        if old_transaction is None:
+            return False
+
+        _, old_type, old_amount, _, _, old_account_id, _ = old_transaction
+
+        if old_account_id is not None:
+            old_change = transaction_balance_change(old_type, old_amount)
+            if not adjust_account_balance(
+                connection,
+                old_account_id,
+                -old_change,
+            ):
+                raise sqlite3.IntegrityError(
+                    "The transaction's previous account does not exist."
+                )
+
+        cursor = connection.execute(
+            """
+            UPDATE transactions
+            SET type = ?,
+                amount = ?,
+                description = ?,
+                date = ?,
+                account_id = ?
+            WHERE id = ?
+            """,
+            (
+                transaction_type,
+                amount,
+                description,
+                date,
+                account_id,
+                transaction_id,
+            ),
+        )
+
+        if account_id is not None:
+            new_change = transaction_balance_change(transaction_type, amount)
+            if not adjust_account_balance(connection, account_id, new_change):
+                raise sqlite3.IntegrityError("The selected account does not exist.")
+
+    return cursor.rowcount > 0
 
 
 def update_transaction_field(
@@ -91,41 +290,80 @@ def update_transaction_field(
         "amount",
         "description",
         "date",
+        "account_id",
     }
 
     if field not in allowed_fields:
         return False
 
-    cursor = connection.execute(
-        f"""
-        UPDATE transactions
-        SET {field} = ?
-        WHERE id = ?
-        """,
-        (
-            new_value,
-            transaction_id,
-        ),
-    )
+    with _transaction_edit(connection):
+        transaction = get_transaction_by_id(connection, transaction_id)
+        if transaction is None:
+            return False
 
-    connection.commit()
-    return cursor.rowcount > 0
+        values = {
+            "type": transaction[1],
+            "amount": transaction[2],
+            "description": transaction[3],
+            "date": transaction[4],
+            "account_id": transaction[5],
+        }
+        values[field] = new_value
+
+        return update_transaction(
+            connection,
+            transaction_id,
+            values["type"],
+            values["amount"],
+            values["description"],
+            values["date"],
+            values["account_id"],
+        )
 
 
 def delete_transaction_by_id(connection, transaction_id):
-    cursor = connection.execute(
-        """
-        DELETE FROM transactions
-        WHERE id = ?
-        """,
-        (transaction_id,),
-    )
+    with _transaction_edit(connection):
+        transaction = get_transaction_by_id(connection, transaction_id)
+        if transaction is None:
+            return False
 
-    connection.commit()
+        _, transaction_type, amount, _, _, account_id, _ = transaction
+
+        if account_id is not None:
+            change = transaction_balance_change(transaction_type, amount)
+            if not adjust_account_balance(connection, account_id, -change):
+                raise sqlite3.IntegrityError(
+                    "The transaction's account does not exist."
+                )
+
+        cursor = connection.execute(
+            """
+            DELETE FROM transactions
+            WHERE id = ?
+            """,
+            (transaction_id,),
+        )
+
     return cursor.rowcount > 0
 
 
 def insert_account(connection, name, balance):
+    name = name.strip()
+    duplicate = connection.execute(
+        """
+        SELECT name
+        FROM accounts
+        WHERE name = ? COLLATE NOCASE
+        """,
+        (name,),
+    ).fetchone()
+
+    if duplicate is not None:
+        raise sqlite3.IntegrityError(
+            f'An account named "{duplicate[0]}" already exists. '
+            "Please choose a different name."
+        )
+
     cursor = connection.execute(
         """
         INSERT INTO accounts (
@@ -177,30 +415,85 @@ def update_account_field(
     if field not in allowed_fields:
         return False
 
-    cursor = connection.execute(
-        f"""
-        UPDATE accounts
-        SET {field} = ?
-        WHERE id = ?
-        """,
-        (
-            new_value,
-            account_id,
-        ),
-    )
+    if field == "name":
+        if get_account_by_id(connection, account_id) is None:
+            return False
 
-    connection.commit()
+        new_value = new_value.strip()
+        duplicate = connection.execute(
+            """
+            SELECT name
+            FROM accounts
+            WHERE name = ? COLLATE NOCASE
+            AND id != ?
+            """,
+            (new_value, account_id),
+        ).fetchone()
+
+        if duplicate is not None:
+            raise sqlite3.IntegrityError(
+                f'An account named "{duplicate[0]}" already exists. '
+                "Please choose a different name."
+            )
+
+    with connection:
+        cursor = connection.execute(
+            f"UPDATE accounts SET {field} = ? WHERE id = ?",
+            (new_value, account_id),
+        )
     return cursor.rowcount > 0
 
 
 def delete_account(connection, account_id):
+    with connection:
+        cursor = connection.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+    return cursor.rowcount > 0
+
+
+def adjust_account_balance(
+    connection,
+    account_id,
+    change,
+):
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version == WEB_SCHEMA_VERSION:
+        cursor = connection.execute(
+            """
+            UPDATE accounts
+            SET balance = balance + CASE WHEN kind = 'personal' THEN ? ELSE 0 END
+            WHERE id = ?
+            """,
+            (change, account_id),
+        )
+        return cursor.rowcount > 0
+
     cursor = connection.execute(
         """
-        DELETE FROM accounts
+        UPDATE accounts
+        SET balance = balance + ?
         WHERE id = ?
         """,
-        (account_id,),
+        (
+            change,
+            account_id,
+        ),
     )
 
-    connection.commit()
     return cursor.rowcount > 0
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Set up the BalanceManager web database.")
+    parser.add_argument("--init-web", action="store_true", required=True)
+    parser.add_argument("--cash", type=int, required=True, help="Starting physical cash in whole yen")
+    args = parser.parse_args()
+    try:
+        created = initialize_web_database(args.cash)
+    except (ValueError, sqlite3.Error) as error:
+        parser.error(str(error))
+    if created:
+        print(f"Created {WEB_DATABASE_PATH.name} with Cash and Payments for others.")
+    else:
+        print(f"{WEB_DATABASE_PATH.name} is already initialized.")

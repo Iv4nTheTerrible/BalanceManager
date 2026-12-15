@@ -26,7 +26,7 @@ class WebPageTests(unittest.TestCase):
             self.cash, self.record_only = (
                 account[0] for account in database.get_web_accounts(connection)
             )
-        self.client = TestClient(create_app(self.path))
+        self.client = TestClient(create_app(self.path, flutter_directory=None))
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
@@ -125,3 +125,34 @@ class WebPageTests(unittest.TestCase):
             self.assertEqual(response.status_code, 303)
         self.assertIn("−¥200", self.client.get("/accounts").text)
         self.assertIn("¥4,800", self.client.get("/").text)
+
+    def test_flutter_api_uses_the_same_accounts_and_ledger(self):
+        new_account = self.client.post("/api/accounts", json={"name": "Bank", "balance": "7500"})
+        self.assertEqual(new_account.status_code, 204)
+        data = self.client.get("/api/dashboard").json()
+        self.assertEqual(data["balance"], "12500")
+        bank = next(account for account in data["accounts"] if account["name"] == "Bank")
+        for account_id in (bank["id"], str(self.record_only)):
+            response = self.client.post("/api/expenses", json={
+                "account_id": account_id, "amount": "1000", "date": "2026-12-01", "description": "Lunch",
+            })
+            self.assertEqual(response.status_code, 204)
+
+        dashboard = self.client.get("/api/dashboard")
+        self.assertEqual(dashboard.json()["balance"], "11500")
+        self.assertEqual(len(dashboard.json()["transactions"]), 2)
+        self.assertIn("¥11,500", self.client.get("/classic").text)
+        invalid = self.client.post("/api/expenses", json={"amount": "2.50"})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertIn("amount", invalid.json()["errors"])
+
+    def test_flutter_build_is_the_default_browser_ui_when_present(self):
+        bundle_path = self.path.parent / "web"
+        bundle_path.mkdir()
+        (bundle_path / "index.html").write_text("Flutter test shell", encoding="utf-8")
+        with TestClient(create_app(self.path, flutter_directory=bundle_path)) as client:
+            home = client.get("/", follow_redirects=False)
+            self.assertEqual(home.headers["location"], "/app/")
+            self.assertEqual(client.get(home.headers["location"]).text, "Flutter test shell")
+            self.assertEqual(client.get("/accounts", follow_redirects=False).headers["location"], "/app/#accounts")
+            self.assertEqual(client.get("/api/dashboard").json()["balance"], "5000")

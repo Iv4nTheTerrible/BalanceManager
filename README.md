@@ -58,12 +58,21 @@ database setup command if you haven't already initialized BalanceManager.
 ```powershell
 python -m pip install -r requirements-web.txt
 python -m database --init-web --cash 5000
-python -m uvicorn web_app:app --host 127.0.0.1
 ```
 
 Replace `5000` with your starting physical cash in whole yen. Setup creates
 `balance_manager_v2.db` with **Cash** and **Payments for others**. Running setup
 again preserves your saved balances and transactions.
+
+With the Flutter SDK on your path, build the browser UI and start FastAPI:
+
+```powershell
+Push-Location flutter_web
+flutter pub get
+flutter build web --base-href /app/ --no-web-resources-cdn
+Pop-Location
+python -m uvicorn web_app:app --host 127.0.0.1
+```
 
 Open [BalanceManager](http://127.0.0.1:8000) to view the total and add expenses.
 Choose **Payments for others** to record an expense paid with someone else's
@@ -72,6 +81,10 @@ money.
 Open **Accounts** to see individual balances and add a bank account or wallet
 with its starting balance in whole yen. The new account is available in the
 expense form immediately.
+
+FastAPI serves the Flutter build and the JSON API from the same local address.
+The earlier browser page is available at `/classic` and opens by default when
+the Flutter build is missing.
 
 ## Local data
 

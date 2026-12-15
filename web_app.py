@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -23,6 +23,7 @@ from database import (
 
 
 ROOT = Path(__file__).resolve().parent
+FLUTTER_WEB_DIRECTORY = ROOT / "flutter_web" / "build" / "web"
 templates = Jinja2Templates(directory=ROOT / "templates")
 MAX_SQLITE_INTEGER = 2**63 - 1
 
@@ -103,7 +104,7 @@ def save_account(connection, fields):
     return errors
 
 
-def create_app(database_path=WEB_DATABASE_PATH):
+def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DIRECTORY):
     @asynccontextmanager
     async def lifespan(app):
         try:
@@ -119,6 +120,49 @@ def create_app(database_path=WEB_DATABASE_PATH):
 
     app = FastAPI(title="BalanceManager", lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+    has_flutter = flutter_directory is not None and (flutter_directory / "index.html").is_file()
+    if has_flutter:
+        app.mount("/app", StaticFiles(directory=flutter_directory, html=True), name="flutter")
+
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request):
+        if has_flutter:
+            return RedirectResponse(url="/app/")
+        return dashboard(request)
+
+    @app.get("/api/dashboard")
+    def dashboard_data():
+        with closing(connect_web_database(database_path)) as connection:
+            connection.execute("BEGIN")
+            payload = {
+                "balance": str(get_total_balance(connection)),
+                "today": date.today().isoformat(),
+                "accounts": [
+                    {"id": str(id), "name": name, "balance": str(balance), "kind": kind}
+                    for id, name, balance, kind in get_web_accounts(connection)
+                ],
+                "transactions": [
+                    {"kind": kind, "amount": str(amount), "description": description,
+                     "date": date_text, "account_name": account_name}
+                    for _, kind, amount, description, date_text, _, account_name in get_recent_transactions(connection)
+                ],
+            }
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/expenses", status_code=204)
+    def add_expense_data(fields: ExpenseFields):
+        with closing(connect_web_database(database_path)) as connection:
+            errors = save_expense(connection, fields)
+        if errors:
+            return JSONResponse({"errors": errors}, status_code=422)
+
+    @app.post("/api/accounts", status_code=204)
+    def add_account_data(fields: AccountFields):
+        with closing(connect_web_database(database_path)) as connection:
+            errors = save_account(connection, fields)
+        if errors:
+            return JSONResponse({"errors": errors}, status_code=422)
+
     def render_page(request, connection, values, errors=None, status_code=200):
         connection.execute("BEGIN")
         balance = get_total_balance(connection)
@@ -137,7 +181,7 @@ def create_app(database_path=WEB_DATABASE_PATH):
             status_code=status_code,
         )
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/classic", response_class=HTMLResponse)
     def dashboard(request: Request):
         values = {"account_id": "", "amount": "", "description": "", "date": date.today().isoformat()}
         with closing(connect_web_database(database_path)) as connection:
@@ -172,6 +216,12 @@ def create_app(database_path=WEB_DATABASE_PATH):
         )
 
     @app.get("/accounts", response_class=HTMLResponse)
+    def accounts_home(request: Request):
+        if has_flutter:
+            return RedirectResponse(url="/app/#accounts")
+        return accounts_page(request)
+
+    @app.get("/classic/accounts", response_class=HTMLResponse)
     def accounts_page(request: Request):
         with closing(connect_web_database(database_path)) as connection:
             return render_accounts(request, connection, {"name": "", "balance": "0"})

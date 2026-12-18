@@ -3,6 +3,7 @@ import 'package:web/web.dart' as web;
 
 import 'ledger.dart';
 import 'accounts.dart';
+import 'transaction_search.dart';
 import 'reports.dart';
 import 'upcoming.dart';
 
@@ -97,14 +98,23 @@ class _LedgerScreenState extends State<LedgerScreen> {
   LedgerView view = Uri.base.fragment == 'accounts'
       ? LedgerView.accounts
       : LedgerView.dashboard;
-  bool showTrash = false;
+  TransactionSearch search = TransactionSearch();
+
+  void historyFor(Account account) {
+    setState(() {
+      search = TransactionSearch.history(account);
+      view = LedgerView.transactions;
+      loadLedger();
+    });
+  }
+
   bool changingDeletion = false;
   int ledgerRevision = 0;
 
   void loadLedger() {
     ledger = api.load(
       history: view == LedgerView.transactions,
-      deleted: showTrash,
+      includeTrash: view == LedgerView.transactions,
     );
   }
 
@@ -365,12 +375,15 @@ class _LedgerScreenState extends State<LedgerScreen> {
                     final data = snapshot.requireData;
                     final showAccounts = view == LedgerView.accounts;
                     final history = view == LedgerView.transactions;
+                    final rows = history
+                        ? search.results(data)
+                        : data.transactions;
                     final transactions = TransactionList(
-                      transactions: data.transactions,
+                      transactions: rows,
                       title: history
-                          ? (showTrash ? 'Trash' : 'Transactions')
+                          ? 'Results (${rows.length})'
                           : 'Recent transactions',
-                      showTrash: history && showTrash,
+                      history: history,
                       onAction: (action, transaction) =>
                           transactionAction(action, transaction, data),
                     );
@@ -390,34 +403,22 @@ class _LedgerScreenState extends State<LedgerScreen> {
                                 const SizedBox(height: 20),
                               ],
                               if (history) ...[
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: SegmentedButton<bool>(
-                                    showSelectedIcon: false,
-                                    segments: const [
-                                      ButtonSegment(
-                                        value: false,
-                                        label: Text('Active'),
-                                      ),
-                                      ButtonSegment(
-                                        value: true,
-                                        label: Text('Trash'),
-                                      ),
-                                    ],
-                                    selected: {showTrash},
-                                    onSelectionChanged: (selected) =>
-                                        setState(() {
-                                          showTrash = selected.single;
-                                          loadLedger();
-                                        }),
+                                SearchControls(
+                                  key: ObjectKey(search),
+                                  data: data,
+                                  search: search,
+                                  changed: () => setState(() {}),
+                                  clear: () => setState(
+                                    () => search = TransactionSearch(),
                                   ),
                                 ),
-                                const SizedBox(height: 16),
+                                const SizedBox(height: 12),
                                 transactions,
                               ] else if (showAccounts)
                                 AccountsView(
                                   data: data,
                                   api: api,
+                                  history: historyFor,
                                   reload: reload,
                                 )
                               else
@@ -566,34 +567,36 @@ class TransactionList extends StatelessWidget {
     super.key,
     required this.transactions,
     required this.title,
-    required this.showTrash,
+    required this.history,
     required this.onAction,
   });
 
   final List<Transaction> transactions;
   final String title;
-  final bool showTrash;
+  final bool history;
   final void Function(TransactionAction, Transaction) onAction;
 
   @override
   Widget build(BuildContext context) => Panel(
     title: title,
     child: transactions.isEmpty
-        ? Text(showTrash ? 'Trash is empty.' : 'No transactions yet.')
+        ? Text(history ? 'No matching transactions.' : 'No transactions yet.')
         : Column(
             children: [
               for (final transaction in transactions)
                 LedgerRow(
                   transaction.label,
-                  '${transaction.movement != null ? transaction.route : transaction.account ?? transaction.typeLabel} · ${transaction.date}',
+                  transaction.details,
                   transaction.signedAmount,
-                  icon: switch (transaction.movement) {
-                    'Withdraw' => Icons.atm,
-                    'Deposit' => Icons.savings_outlined,
-                    'Transfer' => Icons.swap_horiz,
-                    _ => null,
-                  },
-                  footer: showTrash
+                  icon: transaction.locked
+                      ? Icons.lock_outline
+                      : switch (transaction.movement) {
+                          'Withdraw' => Icons.atm,
+                          'Deposit' => Icons.savings_outlined,
+                          'Transfer' => Icons.swap_horiz,
+                          _ => null,
+                        },
+                  footer: transaction.deleted && !transaction.readOnly
                       ? Wrap(
                           spacing: 8,
                           children: [
@@ -619,7 +622,7 @@ class TransactionList extends StatelessWidget {
                           ],
                         )
                       : null,
-                  action: showTrash
+                  action: transaction.deleted || transaction.readOnly
                       ? null
                       : PopupMenuButton<TransactionAction>(
                           tooltip: 'Actions for ${transaction.label}',

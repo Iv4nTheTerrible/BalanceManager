@@ -30,6 +30,9 @@ class Transaction {
       destinationId = data['destination_account_id'] as String?,
       destination = data['destination_account_name'] as String?,
       movement = data['movement'] as String?,
+      deleted = data['deleted'] as bool,
+      locked = data['locked'] as bool,
+      before = data['adjustment_before'] as String?,
       description = data['description'] as String,
       account = data['account_name'] as String?,
       date = data['date'] as String,
@@ -37,7 +40,19 @@ class Transaction {
       kind = data['kind'] as String;
 
   final String id;
-  final String? accountId, destinationId, destination, movement;
+  final String? accountId, destinationId, destination, movement, before;
+  final bool deleted, locked;
+  late final magnitude = BigInt.parse(amount).abs();
+  late final day = date.split(' ').first.replaceAll('/', '-');
+  bool get readOnly => locked;
+  String get details => [
+    if (deleted) 'Trash',
+    if (locked) 'Inactive account',
+    if (movement != null) route else account ?? typeLabel,
+    date,
+    if (before != null)
+      '${yen(before!)} to ${yen((BigInt.parse(before!) + BigInt.parse(amount)).toString())}',
+  ].join(' \u00b7 ');
   final String description;
   final String? account;
   final String date;
@@ -175,14 +190,14 @@ class LedgerApi {
     );
   }
 
-  Future<Ledger> load({bool history = false, bool deleted = false}) async {
+  Future<Ledger> load({bool history = false, bool includeTrash = false}) async {
     final response = await http.get(
       Uri.base
           .resolve('/api/dashboard')
           .replace(
             queryParameters: {
               if (history) 'history': 'true',
-              if (deleted) 'deleted': 'true',
+              if (includeTrash) 'include_trash': 'true',
             },
           ),
     );

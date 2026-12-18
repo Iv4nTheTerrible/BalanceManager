@@ -532,11 +532,14 @@ def _transaction_filter(connection, deleted):
     return "transactions.deleted_at IS NOT NULL" if deleted else "transactions.deleted_at IS NULL"
 
 
-def get_transactions(connection, limit=-1, *, deleted=False, include_uuid=False, movements=False):
-    condition = _transaction_filter(connection, deleted)
+def get_transactions(connection, limit=-1, *, deleted=False, include_uuid=False, movements=False, details=False):
+    condition = "1" if deleted is None else _transaction_filter(connection, deleted)
     select = TRANSACTION_SELECT.format(uuid_column=", transactions.uuid" if include_uuid else "")
-    if movements:
-        select = TRANSACTION_SELECT.format(uuid_column=""", transactions.uuid,
+    if movements or details:
+        extra = "" if not details else """, transactions.deleted_at IS NOT NULL,
+            COALESCE(accounts.active,1)=0 OR COALESCE(destination.active,1)=0,
+            transactions.adjustment_before"""
+        select = TRANSACTION_SELECT.format(uuid_column=""", transactions.uuid""" + extra + """,
             destination.id, destination.name,
             CASE WHEN transactions.type='transfer' THEN
                 CASE WHEN destination.is_cash THEN 'Withdraw' WHEN accounts.is_cash THEN 'Deposit'

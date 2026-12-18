@@ -15,10 +15,12 @@ class AccountsView extends StatefulWidget {
     required this.data,
     required this.api,
     required this.reload,
+    required this.history,
   });
   final Ledger data;
   final LedgerApi api;
   final VoidCallback reload;
+  final ValueChanged<Account> history;
   @override
   State<AccountsView> createState() => _AccountsViewState();
 }
@@ -35,6 +37,10 @@ class _AccountsViewState extends State<AccountsView> {
   }
 
   Future<void> open(String action, [Account? account]) async {
+    if (action == 'History') {
+      widget.history(account!);
+      return;
+    }
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -109,6 +115,7 @@ class _AccountsViewState extends State<AccountsView> {
                     itemBuilder: (_) => [
                       for (final action in [
                         if (a.active) ...['Edit account'],
+                        'History',
                       ])
                         PopupMenuItem(value: action, child: Text(action)),
                     ],

@@ -183,12 +183,13 @@ def save_account(connection, fields):
 
 def transaction_json(transaction):
     (transaction_id, kind, amount, description, date_text, account_id, account_name, uuid,
-     destination_id, destination_name, movement) = transaction
+     deleted, locked, before, destination_id, destination_name, movement) = transaction
     return {
         "id": str(transaction_id), "uuid": uuid, "kind": kind, "amount": str(amount),
         "description": description, "date": date_text,
         "account_id": str(account_id) if account_id is not None else None,
-        "account_name": account_name,
+        "account_name": account_name, "deleted": bool(deleted), "locked": bool(locked),
+        "adjustment_before": str(before) if before is not None else None,
         "destination_account_id": str(destination_id) if destination_id is not None else None,
         "destination_account_name": destination_name, "movement": movement,
     }
@@ -221,10 +222,11 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         return dashboard(request)
 
     @app.get("/api/dashboard")
-    def dashboard_data(history: bool = False, deleted: bool = False):
+    def dashboard_data(history: bool = False, deleted: bool = False, include_trash: bool = False):
         with closing(connect_web_database(database_path)) as connection:
             connection.execute("BEGIN")
-            rows = get_transactions(connection, limit=-1 if history else 10, deleted=history and deleted, movements=True)
+            scope = None if history and include_trash else history and deleted
+            rows = get_transactions(connection, limit=-1 if history else 10, deleted=scope, details=True)
             payload = {
                 "balance": str(get_total_balance(connection)),
                 "today": ledger_today(),

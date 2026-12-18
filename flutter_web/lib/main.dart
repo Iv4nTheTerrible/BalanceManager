@@ -590,6 +590,8 @@ class TransactionList extends StatelessWidget {
                   transaction.signedAmount,
                   icon: transaction.locked
                       ? Icons.lock_outline
+                      : transaction.kind == 'adjustment'
+                      ? Icons.tune
                       : switch (transaction.movement) {
                           'Withdraw' => Icons.atm,
                           'Deposit' => Icons.savings_outlined,
@@ -815,11 +817,14 @@ class _EntryFormState extends State<EntryForm> {
         'description': description.text,
       };
       final transaction = widget.transaction;
-      await widget.api.update(
+      if (!await saveWithWarning(
+        context,
+        widget.api,
         transaction == null ? 'POST' : 'PUT',
         transaction == null ? 'transactions' : 'transactions/${transaction.id}',
         {...fields, if (transaction == null) 'kind': kind},
-      );
+      ))
+        return;
     } on SaveError catch (error) {
       if (mounted)
         setState(() {

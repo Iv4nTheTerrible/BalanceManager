@@ -170,6 +170,7 @@ class SearchControls extends StatelessWidget {
                   'Transfer',
                   'Withdraw',
                   'Deposit',
+                  'Adjustment',
                 ])
                   v: v,
               }, (v) => f.kind = v),
@@ -214,4 +215,40 @@ class SearchControls extends StatelessWidget {
       ],
     );
   }
+}
+
+Future<bool> saveWithWarning(
+  BuildContext context,
+  LedgerApi api,
+  String method,
+  String path,
+  Map<String, String> fields,
+) async {
+  try {
+    await api.update(method, path, fields);
+  } on SaveError catch (e) {
+    final warning = e.fields['warning'];
+    if (warning == null) rethrow;
+    if (!context.mounted) return false;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Later balance adjustment'),
+        content: Text(warning),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save anyway'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true) return false;
+    await api.update(method, path, {...fields, 'acknowledge': 'true'});
+  }
+  return true;
 }

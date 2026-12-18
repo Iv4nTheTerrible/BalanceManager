@@ -114,7 +114,7 @@ class _AccountsViewState extends State<AccountsView> {
                     onSelected: (action) => open(action, a),
                     itemBuilder: (_) => [
                       for (final action in [
-                        if (a.active) ...['Edit account'],
+                        if (a.active) ...['Edit account', 'Adjust balance'],
                         'History',
                       ])
                         PopupMenuItem(value: action, child: Text(action)),
@@ -149,13 +149,19 @@ class _AccountDialogState extends State<AccountDialog> {
   Account? get account => widget.account;
   String get action => widget.action;
   bool get review => action == 'Classify accounts';
+  bool get adjust => action == 'Adjust balance';
   late String name = account?.name ?? '';
   late String description = account?.description ?? '';
   late String category = account?.category ?? 'bank';
-  String balance = '';
+  String balance = '', reason = '';
   final choices = <String, String>{};
   String? error;
   bool saving = false;
+  BigInt? get delta {
+    final value = BigInt.tryParse(balance.trim(), radix: 10);
+    return value == null ? null : value - BigInt.parse(account!.balance);
+  }
+
   Future<void> save({bool skip = false}) async {
     if (saving) return;
     setState(() {
@@ -166,6 +172,17 @@ class _AccountDialogState extends State<AccountDialog> {
     try {
       if (review) {
         await widget.api.save('accounts/classify', skip ? {} : choices);
+      } else if (adjust) {
+        if (reason.trim().isEmpty || delta == null || delta == BigInt.zero) {
+          throw const SaveError({
+            'reason': 'Enter a different whole-yen balance and a reason.',
+          });
+        }
+        await widget.api.save('accounts/${a!.id}/adjust', {
+          'expected_balance': a.balance,
+          'actual_balance': balance,
+          'reason': reason,
+        });
       } else {
         await widget.api.update(
           a == null ? 'POST' : 'PUT',
@@ -235,6 +252,31 @@ class _AccountDialogState extends State<AccountDialog> {
                     choices[item.id],
                     (v) => choices[item.id] = v,
                   ),
+              ] else if (adjust) ...[
+                Text('${a!.name} · Current balance ${yen(a.balance)}'),
+                Text(
+                  'Recorded today in Japan. Adjustments are permanent. To correct one, add another adjustment.',
+                ),
+                TextFormField(
+                  enabled: !saving,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    signed: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Actual balance (¥)',
+                  ),
+                  onChanged: (v) => setState(() => balance = v),
+                ),
+                Text(
+                  'Difference   ${delta == null ? "—" : yen(delta.toString())}',
+                ),
+                TextFormField(
+                  enabled: !saving,
+                  decoration: const InputDecoration(
+                    labelText: 'Reason (required)',
+                  ),
+                  onChanged: (v) => reason = v,
+                ),
               ] else ...[
                 TextFormField(
                   initialValue: name,
@@ -295,7 +337,7 @@ class _AccountDialogState extends State<AccountDialog> {
           ),
           FilledButton(
             onPressed: saving ? null : () => save(),
-            child: Text('Save changes'),
+            child: Text(adjust ? 'Confirm adjustment' : 'Save changes'),
           ),
         ],
       ),

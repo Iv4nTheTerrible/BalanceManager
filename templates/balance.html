@@ -41,6 +41,10 @@
                         <label for="description">Description <span class="optional">(optional)</span></label>
                         <input id="description" name="description" type="text" value="{{ values.description }}">
                     </div>
+                    {% if errors.warning %}
+                    <p role="alert">{{ errors.warning }}</p>
+                    <label><input type="checkbox" name="acknowledge" value="true"> Save anyway</label>
+                    {% endif %}
                     <button type="submit">Save expense</button>
                 </form>
                 {% else %}

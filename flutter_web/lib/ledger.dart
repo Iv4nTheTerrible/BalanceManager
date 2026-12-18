@@ -44,7 +44,7 @@ class Transaction {
   final bool deleted, locked;
   late final magnitude = BigInt.parse(amount).abs();
   late final day = date.split(' ').first.replaceAll('/', '-');
-  bool get readOnly => locked;
+  bool get readOnly => locked || kind == 'adjustment';
   String get details => [
     if (deleted) 'Trash',
     if (locked) 'Inactive account',
@@ -62,18 +62,19 @@ class Transaction {
   bool get forOthers => kind == 'for_others';
   String get typeLabel => switch (kind) {
     'expense' => 'Out',
+    'adjustment' => 'Adjustment',
     'income' => 'In',
     'transfer' => movement ?? 'Transfer',
     _ => 'Others',
   };
-  String get label => movement == null
+  String get label => movement == null && kind != 'adjustment'
       ? (description.isEmpty ? typeLabel : description)
       : (description.isEmpty ? typeLabel : '$typeLabel - $description');
   String get route => '$account \u2192 $destination';
   String get signedAmount =>
       '${kind == 'expense'
           ? '−'
-          : kind == 'income'
+          : kind == 'income' || (kind == 'adjustment' && !amount.startsWith('-'))
           ? '+'
           : ''}${yen(amount)}';
 }
@@ -108,12 +109,13 @@ class ReportTotals {
   ReportTotals(Map<String, dynamic> data)
     : inflow = data['inflow'] as String,
       outflow = data['outflow'] as String,
+      adjustments = data['adjustments'] as String,
       opened = data['opened'] as String,
       net = data['net'] as String;
 
   final String inflow;
   final String outflow;
-  final String opened;
+  final String opened, adjustments;
   final String net;
 }
 

@@ -192,7 +192,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     dateLabels.formatMonthYear(DateTime(data.year, row.month)),
                   ),
                   subtitle: Text(
-                    'In ${yen(row.totals.inflow)}  ·  Out ${yen(row.totals.outflow)}',
+                    'In ${yen(row.totals.inflow)}  ·  Out ${yen(row.totals.outflow)}'
+                    '\nAdjustments ${yen(row.totals.adjustments)}',
                   ),
                   trailing: Text(
                     yen(row.totals.net),
@@ -223,10 +224,11 @@ class SummaryFigures extends StatelessWidget {
       final figures = {
         'Opening balance': data.openingBalance,
         'Closing balance': data.closingBalance,
-        'Net change': data.totals.net,
+        'Net cash flow': data.totals.net,
         'In': data.totals.inflow,
         'Out': data.totals.outflow,
         'New account balances': data.totals.opened,
+        'Adjustments': data.totals.adjustments,
       };
       return Wrap(
         spacing: gap,

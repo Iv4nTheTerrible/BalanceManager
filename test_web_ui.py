@@ -195,6 +195,32 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual([updated[k] for k in edit], list(edit.values()))
         self.assertEqual(updated["uuid"], rows[1]["uuid"])
 
+    @patch("database.ledger_today", return_value="2026-12-18")
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_permanent_adjustments_and_warning(self, api_clock, db_clock):
+        path = f"/api/accounts/{self.cash}/adjust"
+        fields = {"reason":"Recount", "actual_balance":"4500", "expected_balance":"5000"}
+        self.assertEqual(self.client.post(path, json=fields | {"date":"2026-01-01"}).status_code, 422)
+        self.assertEqual(self.client.post(path, json=fields | {"reason":" "}).status_code, 409)
+        self.assertEqual(self.client.post(path, json=fields).status_code, 204)
+        self.assertEqual(self.client.post(path, json=fields).status_code, 409)
+        row = self.client.get("/api/dashboard").json()["transactions"][0]
+        self.assertEqual((row["date"], row["amount"], row["adjustment_before"]), ("2026-12-18","-500","5000"))
+        tx = "/api/transactions/" + row["id"]
+        self.assertEqual(self.client.delete(tx).status_code, 409)
+        self.assertEqual(self.client.put(tx, json={"amount":"50"}).status_code, 409)
+        self.assertEqual(self.client.post(path, json=fields | {
+            "expected_balance":"4500", "actual_balance":"4700", "reason":"Correction",
+        }).status_code, 204)
+        totals = self.client.get("/api/reports").json()["totals"]
+        self.assertEqual((totals["adjustments"],totals["net"]),("-300","0"))
+        out = {"kind":"expense","account_id":str(self.cash),"amount":"500","date":"2026-12-17"}
+        warning = self.client.post("/api/transactions",json=out)
+        self.assertIn("warning",warning.json()["errors"])
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"],"4700")
+        self.assertEqual(self.client.post("/api/transactions",json=out | {"acknowledge":True}).status_code,204)
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"],"4200")
+
     def test_empty_dashboard_and_default_date(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
@@ -463,7 +489,8 @@ class WebPageTests(unittest.TestCase):
         report = response.json()
         self.assertEqual(report["opening_balance"], "5000")
         self.assertEqual(report["closing_balance"], "6300")
-        self.assertEqual(report["totals"], {"inflow": "500", "outflow": "200", "opened": "1000", "net": "300"})
+        self.assertEqual(report["totals"], {"inflow": "500", "outflow": "200", "opened": "1000", "net": "300",
+                                           "adjustments": "0", "status_change": "0"})
         self.assertEqual(report["through"], "2026-12-15")
         self.assertTrue(report["in_progress"])
         self.assertTrue(report["has_inferred_openings"])

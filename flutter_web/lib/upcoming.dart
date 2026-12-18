@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'ledger.dart';
+import 'transaction_search.dart';
 
 class UpcomingScreen extends StatefulWidget {
   const UpcomingScreen({
@@ -441,11 +442,18 @@ class _UpcomingFormState extends State<UpcomingForm> {
     final item = widget.item;
     try {
       if (widget.confirming) {
-        await widget.api.update('POST', 'upcoming/${item!.uuid}/confirm', {
-          'amount': amount.text,
-          'actual_date': date.text,
-          'account_id': account ?? '',
-        });
+        if (!await saveWithWarning(
+          context,
+          widget.api,
+          'POST',
+          'upcoming/${item!.uuid}/confirm',
+          {
+            'amount': amount.text,
+            'actual_date': date.text,
+            'account_id': account ?? '',
+          },
+        ))
+          return;
       } else {
         await widget.api.update(
           item == null ? 'POST' : 'PUT',

@@ -13,13 +13,12 @@ from pydantic import BaseModel
 
 import recurrence
 from database import (
-    InsufficientFunds, account_details,
+    InsufficientFunds, account_details, record_adjustment,
     WEB_DATABASE_PATH,
     cancel_upcoming_item,
     confirm_upcoming_item,
     connect_web_database,
     delete_transaction_by_id,
-    get_account_by_id,
     get_period_report,
     get_total_balance,
     get_transaction_by_id,
@@ -45,6 +44,7 @@ TransactionId = Annotated[int, PathParam(ge=1, le=MAX_SQLITE_INTEGER)]
 
 
 class TransactionFields(BaseModel):
+    acknowledge: bool = False
     destination_account_id: str | None = None
     account_id: str | None = None
     amount: str = ""
@@ -69,6 +69,12 @@ class AccountFields(AccountEdit):
     balance: str = "0"
 
 
+class AdjustmentFields(BaseModel, extra="forbid"):
+    expected_balance: str
+    actual_balance: str
+    reason: str
+
+
 class UpcomingFields(BaseModel):
     frequency: Literal["never", "day", "week", "month", "year"] = "never"
     interval: str = "1"
@@ -82,6 +88,7 @@ class UpcomingFields(BaseModel):
 
 
 class ConfirmationFields(BaseModel):
+    acknowledge: bool = False
     amount: str = ""
     actual_date: str | None = None
     account_id: str = ""
@@ -114,13 +121,32 @@ def positive_integer(text):
     return number if number is not None and number > 0 else None
 
 
+def active_account(db, account):
+    return db.execute("SELECT 1 FROM accounts WHERE active=1 AND kind='personal' AND id=?", (account,)).fetchone()
+
+
+def check_history(db, errors, acknowledged, day, *accounts):
+    if acknowledged or errors:
+        return
+    rows = db.execute("""
+        SELECT a.name, max(t.date) FROM transactions t JOIN accounts a ON t.account_id=a.id
+        WHERE t.type='adjustment' AND t.date>? AND a.id IN (?, ?) GROUP BY a.id
+    """, (day, *accounts))
+    later = ", ".join(f"{name} ({when})" for name, when in rows)
+    if later:
+        errors["warning"] = f"A later adjustment may already cover this transaction in {later}. Saving may count it twice."
+
+
 def save_transaction(connection, fields, transaction_id=None, *, kind="expense"):
+    connection.execute("BEGIN IMMEDIATE")
     original = None
     if transaction_id is not None:
         original = get_transaction_by_id(connection, transaction_id)
         if original is None:
             raise HTTPException(404, "This transaction is no longer available.")
         kind = original[1]
+        if kind == "adjustment":
+            raise HTTPException(409, "Record a new adjustment to correct this one.")
     account_text = fields.account_id or ""
     account_id = None if kind == "for_others" else positive_integer(account_text)
     amount = positive_integer(fields.amount)
@@ -134,17 +160,19 @@ def save_transaction(connection, fields, transaction_id=None, *, kind="expense")
     if kind == "for_others":
         if account_text.strip():
             errors["account_id"] = "A payment for others does not use an account."
-    elif account_id is None or get_account_by_id(connection, account_id) is None:
+    elif account_id is None or not active_account(connection, account_id):
         errors["account_id"] = "Choose an existing account."
     destination = positive_integer(fields.destination_account_id or "")
     if kind == "transfer":
-        if destination is None or get_account_by_id(connection, destination) is None:
+        if destination is None or not active_account(connection, destination):
             errors["destination_account_id"] = "Choose a destination account."
         elif destination == account_id:
             errors["destination_account_id"] = "Choose a different account."
     elif fields.destination_account_id:
         errors["destination_account_id"] = "Only transfers use a destination."
+    check_history(connection, errors, fields.acknowledge, parsed_date, account_id, destination)
     if errors:
+        connection.rollback()
         return errors
 
     try:
@@ -155,8 +183,10 @@ def save_transaction(connection, fields, transaction_id=None, *, kind="expense")
             raise HTTPException(404, "This transaction is no longer available.")
     except InsufficientFunds as error:
         errors["amount"] = str(error)
-    except sqlite3.IntegrityError:
-        if account_id is not None and get_account_by_id(connection, account_id) is None:
+    except sqlite3.IntegrityError as error:
+        if "Reactivate" in str(error):
+            raise HTTPException(409, str(error)) from error
+        if account_id is not None and not active_account(connection, account_id):
             errors["account_id"] = "Choose an existing account."
         else:
             errors["amount"] = "This change would put an account balance outside the supported range."
@@ -242,6 +272,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
     ):
         try:
             with closing(connect_web_database(database_path)) as connection:
+                connection.execute("BEGIN")
                 report = get_period_report(connection, year, month)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
@@ -309,7 +340,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         if expected_text and expected_amount is None:
             errors["expected_amount"] = "Enter a positive whole-yen amount."
         with closing(connect_web_database(database_path)) as connection:
-            if account_text and (account_id is None or get_account_by_id(connection, account_id) is None):
+            if account_text and (account_id is None or not active_account(connection, account_id)):
                 errors["account_id"] = "Choose an existing account."
             if errors:
                 return JSONResponse({"errors": errors}, status_code=422)
@@ -365,6 +396,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
     @app.post("/api/upcoming/{item_uuid}/confirm")
     def confirm_upcoming(item_uuid: UUID, fields: ConfirmationFields):
         with closing(connect_web_database(database_path)) as connection:
+            connection.execute("BEGIN IMMEDIATE")
             item = upcoming_confirmation(connection, str(item_uuid))
             if item is None:
                 raise HTTPException(404, "This upcoming item could not be found.")
@@ -382,8 +414,9 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
                 errors["actual_date"] = "Enter today’s date or an earlier date."
             if amount is None:
                 errors["amount"] = "Enter the actual amount in positive whole yen."
-            if account_id is None or get_account_by_id(connection, account_id) is None:
+            if account_id is None or not active_account(connection, account_id):
                 errors["account_id"] = "Choose an existing account."
+            check_history(connection, errors, fields.acknowledge, actual_date, account_id, None)
             if errors:
                 return JSONResponse({"errors": errors}, status_code=422)
             try:
@@ -422,6 +455,8 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         except InsufficientFunds as error:
             raise HTTPException(409, str(error)) from error
         except sqlite3.IntegrityError as error:
+            if "Reactivate" in str(error) or "permanent" in str(error):
+                raise HTTPException(409, str(error)) from error
             raise HTTPException(409, "This change would put an account balance outside the supported range.") from error
         if not changed:
             raise HTTPException(404, "This transaction is no longer available.")
@@ -436,9 +471,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
 
     @app.delete("/api/transactions/{transaction_id}/permanent", status_code=204)
     def permanently_delete_transaction_data(transaction_id: TransactionId):
-        with closing(connect_web_database(database_path)) as connection:
-            if not permanently_delete_transaction(connection, transaction_id):
-                raise HTTPException(404, "This transaction is no longer in Trash.")
+        change_transaction_deletion(transaction_id, permanently_delete_transaction)
 
     @app.post("/api/accounts", status_code=204)
     def add_account_data(fields: AccountFields):
@@ -472,6 +505,17 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
             db.executemany("UPDATE accounts SET category=?, needs_review=0 WHERE id=?",
                            [(choices.get(key, "other"), key) for key in eligible])
 
+    @app.post("/api/accounts/{account_id}/adjust", status_code=204)
+    def adjust(account_id: TransactionId, fields: AdjustmentFields):
+        expected, actual = whole_yen(fields.expected_balance), whole_yen(fields.actual_balance)
+        if expected is None or actual is None:
+            raise HTTPException(422, "Enter a balance in whole yen.")
+        with closing(connect_web_database(database_path)) as db:
+            try:
+                record_adjustment(db, account_id, expected, actual, fields.reason)
+            except (ValueError, sqlite3.IntegrityError) as error:
+                raise HTTPException(409, str(error)) from error
+
     def render_page(request, connection, values, errors=None, status_code=200):
         connection.execute("BEGIN")
         balance = get_total_balance(connection)
@@ -503,9 +547,10 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         account_id: Annotated[str, Form()] = "",
         amount: Annotated[str, Form()] = "",
         expense_date: Annotated[str, Form(alias="date")] = "",
+        acknowledge: Annotated[bool, Form()] = False,
         description: Annotated[str, Form()] = "",
     ):
-        fields = TransactionFields(account_id=account_id, amount=amount, date=expense_date, description=description)
+        fields = TransactionFields(acknowledge=acknowledge, account_id=account_id, amount=amount, date=expense_date, description=description)
         with closing(connect_web_database(database_path)) as connection:
             errors = save_transaction(connection, fields)
             if errors:

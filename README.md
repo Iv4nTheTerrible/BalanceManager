@@ -100,11 +100,17 @@ other account. The starting balance defaults to zero. The first visit after
 upgrading offers a one-time review of existing accounts. Skip or leave a type
 blank to use Other. Cash can be renamed but stays active with its original role.
 
-Use an account's three-dot menu to edit details or open
+Use an account's three-dot menu to edit details, adjust its balance or open
 **History**. History opens Transactions with **All** selected, including Trash
 and both directions of transfers. Combine description, account, type, date and
 amount filters. Ranges include both endpoints and amounts use absolute yen.
 The default order is newest transaction date first.
+
+**Adjust balance** records the difference between the current and actual balance
+with a required reason and today's date in Japan. Corrections require a new
+adjustment. Backdated entries may overlap a later adjustment. Review the warning
+before choosing **Save anyway**. Reports show adjustments
+separately from income, spending and net cash flow.
 
 Use **Transactions** to edit or delete unlocked entries. Deleted entries move to
 **Trash** and their effect on the balance is reversed. Restoring an entry

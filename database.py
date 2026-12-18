@@ -591,6 +591,23 @@ def account_details(db):
     ]
 
 
+def record_adjustment(db, account_id, expected, actual, reason):
+    with _transaction_edit(db):
+        row = db.execute("SELECT balance FROM accounts WHERE id=? AND active=1 AND kind='personal'",
+                         (account_id,)).fetchone()
+        if not row or row[0] != expected:
+            raise ValueError("The account changed. Refresh Accounts before adjusting it.")
+        delta = actual - expected
+        if not reason.strip() or not delta or not -(2**63) <= delta < 2**63:
+            raise ValueError("Enter a reason and a different balance within the supported range.")
+        db.execute("""INSERT INTO transactions(uuid,type,amount,adjustment_before,description,date,account_id)
+                      VALUES (?,'adjustment',?,?,?,?,?)""",
+                   (str(uuid4()), delta, expected, reason.strip(), ledger_today(), account_id))
+        adjust_account_balance(db, account_id, delta)
+        if get_account_by_id(db, account_id)[2] != actual:
+            raise ValueError("Account balance does not match the ledger.")
+
+
 def get_period_report(connection, year=None, month=None):
     today = date.fromisoformat(ledger_today())
     if year is None:
@@ -608,47 +625,83 @@ def get_period_report(connection, year=None, month=None):
     start_text = start.isoformat()
     through_text = through.isoformat()
     buckets = {
-        number: {"inflow": 0, "outflow": 0, "opened": 0}
+        number: dict(inflow=0, outflow=0, opened=0, adjustments=0, status_change=0)
         for number in range(start.month, through.month + 1)
     }
+    # Replay dated entries so later corrections also update historical exclusions.
     rows = connection.execute("""
-        SELECT 'opened', opening_balance, opening_date, opening_inferred
-        FROM accounts WHERE kind = 'personal'
+        SELECT 'opened', opening_balance, opening_date, opening_inferred, id, NULL
+        FROM accounts WHERE kind='personal'
         UNION ALL
-        SELECT transactions.type, transactions.amount, transactions.date, 0
-        FROM transactions JOIN accounts ON accounts.id = transactions.account_id
-        WHERE accounts.kind = 'personal' AND transactions.deleted_at IS NULL
-          AND transactions.type IN ('income', 'expense')
-        """)
-    opening_balance = 0
+        SELECT type, amount, date, 0, account_id, destination_account_id
+        FROM transactions WHERE deleted_at IS NULL AND account_id IS NOT NULL
+    """)
     inferred = False
     undated_count = 0
-    columns = {"income": "inflow", "expense": "outflow", "opened": "opened"}
-    for kind, amount, raw_date, opening_inferred in rows:
+    events = []
+    for kind, amount, raw_date, opening_inferred, source, destination in rows:
         inferred |= bool(opening_inferred)
         day = _activity_date(raw_date)
         if day is None:
             undated_count += 1
-        elif day < start_text:
-            opening_balance += -amount if kind == "expense" else amount
         elif day <= through_text:
-            buckets[int(day[5:7])][columns[kind]] += amount
+            events.append((day, kind, amount, source, destination))
+    # Stable sorting places status changes after same-day postings, in confirmation order.
+    for day, active, account in connection.execute(
+        "SELECT date, active, account_id FROM account_status_events WHERE date<=? ORDER BY id", (through_text,)
+    ):
+        events.append((day, "status", active, account, None))
+
+    def balance_delta(values):
+        return (values["inflow"] - values["outflow"] + values["opened"]
+                + values["adjustments"] + values["status_change"])
+
+    balances = {}
+    inactive = set()
+    opening_balance = 0
+    for day, kind, amount, source, destination in sorted(events, key=lambda event: event[0]):
+        values = dict.fromkeys(buckets[start.month], 0)
+        if kind == "status":
+            balance = balances.get(source, 0)
+            values["status_change"] = balance if amount else -balance
+            if amount:
+                inactive.discard(source)
+            else:
+                inactive.add(source)
+        else:
+            if kind != "transfer":
+                column = {"income":"inflow", "expense":"outflow", "opened":"opened", "adjustment":"adjustments"}[kind]
+                values[column] = amount
+            changes = [(source, transaction_balance_change(kind, amount))]
+            if destination is not None:
+                changes.append((destination, amount))
+            for account, delta in changes:
+                balances[account] = balances.get(account, 0) + delta
+                if account in inactive:
+                    values["status_change"] -= delta
+        if day < start_text:
+            opening_balance += balance_delta(values)
+        else:
+            bucket = buckets[int(day[5:7])]
+            for key, value in values.items():
+                bucket[key] += value
 
     def summarize(values):
         return {**values, "net": values["inflow"] - values["outflow"]}
 
-    totals = summarize({key: sum(bucket[key] for bucket in buckets.values()) for key in columns.values()})
+    totals = summarize({key: sum(bucket[key] for bucket in buckets.values()) for key in buckets[start.month]})
     return {
         "year": year, "month": month,
         "current_year": today.year, "current_month": today.month,
         "through": through_text, "in_progress": today < stop,
         "opening_balance": opening_balance,
-        "closing_balance": opening_balance + totals["net"] + totals["opened"],
+        "closing_balance": opening_balance + balance_delta(totals),
         "totals": totals,
         "months": [{"month": number, "totals": summarize(bucket)} for number, bucket in buckets.items()]
         if month is None else [],
         "has_inferred_openings": inferred, "undated_count": undated_count,
     }
+
 
 def get_transaction_by_id(connection, transaction_id, *, deleted=False):
     condition = _transaction_filter(connection, deleted)

@@ -214,6 +214,10 @@ class UpcomingData {
           .cast<Map<String, dynamic>>()
           .map(Account.new)
           .toList(),
+      schedules = (data['schedules'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(UpcomingItem.new)
+          .toList(),
       items = (data['items'] as List)
           .cast<Map<String, dynamic>>()
           .map(UpcomingItem.new)
@@ -221,7 +225,7 @@ class UpcomingData {
 
   final String today;
   final List<Account> accounts;
-  final List<UpcomingItem> items;
+  final List<UpcomingItem> items, schedules;
 }
 
 class UpcomingItem {
@@ -233,6 +237,12 @@ class UpcomingItem {
       description = data['description'] as String,
       accountId = data['account_id'] as String?,
       accountName = data['account_name'] as String?,
+      status = data['status'] as String,
+      frequency = data['frequency'] as String?,
+      scheduleId = data['schedule_uuid'] as String?,
+      interval = data['interval'] as int? ?? 1,
+      endDate = data['end_date'] as String?,
+      limit = data['occurrence_limit'] as int?,
       confirmed = data['status'] == 'confirmed',
       actualAmount = data['actual_amount'] as String?,
       actualDate = data['actual_date'] as String?,
@@ -248,6 +258,14 @@ class UpcomingItem {
       actualAccountName,
       transactionStatus;
   final bool confirmed;
+  final String status;
+  final String? frequency, scheduleId, endDate;
+  final int interval;
+  final int? limit;
+  bool get isSchedule => frequency != null;
+  bool get recurring => scheduleId != null;
+  String get cadence =>
+      interval == 1 ? 'Every $frequency' : 'Every $interval ${frequency}s';
 
   String get direction => kind == 'income' ? 'In' : 'Out';
   String get label => description.isEmpty ? direction : description;

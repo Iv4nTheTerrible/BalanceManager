@@ -32,6 +32,76 @@ class WebPageTests(unittest.TestCase):
         values = {"account_id": str(self.cash), "amount": "1000", "date": "2026-12-01"}
         return self.client.post("/expenses", data=values | overrides, follow_redirects=False)
 
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_recurring_window_skip_edit_pause_resume_end(self, clock):
+        fields = {"kind": "income", "due_date": "2026-12-17", "frequency": "day"}
+        self.assertEqual(self.client.post("/api/upcoming", json=fields).status_code, 204)
+
+        def items():
+            return self.client.get("/api/upcoming").json()["items"]
+
+        initial = items()
+        self.assertEqual(len(initial), 32)
+        self.assertEqual(initial[-1]["due_date"], "2027-01-17")
+        self.assertEqual(items(), initial)
+        schedule = "/api/recurring/" + initial[0]["schedule_uuid"]
+        skip = "/api/upcoming/" + initial[1]["uuid"]
+        self.assertEqual(self.client.post(skip + "/skip").status_code, 204)
+        self.assertEqual(self.client.post(skip + "/confirm", json={}).status_code, 409)
+        special = "/api/upcoming/" + initial[2]["uuid"]
+        self.assertEqual(self.client.put(special, json={
+            "kind": "income", "due_date": "2026-12-19", "description": "Special",
+        }).status_code, 204)
+        self.assertEqual(self.client.put(schedule, json=fields | {"description": "Edited"}).status_code, 204)
+        self.assertEqual([i["description"] for i in items()[:3]], ["", "Special", "Edited"])
+        self.assertEqual(items()[2]["uuid"], initial[3]["uuid"])
+        self.assertEqual(self.client.post(schedule + "/pause").status_code, 204)
+        clock.return_value = "2027-01-01"
+        self.assertEqual(len(items()), 2)
+        self.assertEqual(self.client.post(schedule + "/resume").status_code, 204)
+        self.assertEqual(items()[2]["due_date"], "2027-01-01")
+        clock.return_value = "2027-02-10"
+        self.assertEqual(items()[-1]["due_date"], "2027-03-12")
+        self.assertEqual(self.client.post(schedule + "/end").status_code, 204)
+        self.assertEqual(items()[-1]["due_date"], "2027-02-09")
+        self.assertEqual(self.client.get("/api/recurring").json()["schedules"][0]["status"], "ended")
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "5000")
+
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_repeat_limit_skips_count_pauses_do_not(self, clock):
+        fields = {"kind": "expense", "due_date": "2026-12-18", "frequency": "week",
+                  "interval": "2", "occurrence_limit": "3"}
+        self.assertEqual(self.client.post("/api/upcoming", json=fields).status_code, 204)
+        first = self.client.get("/api/upcoming").json()["items"][0]
+        path = "/api/recurring/" + first["schedule_uuid"]
+        self.client.post("/api/upcoming/" + first["uuid"] + "/skip")
+        self.client.post(path + "/pause")
+        clock.return_value = "2027-01-02"
+        self.client.post(path + "/resume")
+        items = self.client.get("/api/upcoming").json()["items"]
+        self.assertEqual([i["due_date"] for i in items], ["2027-01-15", "2027-01-29"])
+
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_repeat_validation(self, clock):
+        fields = {"kind": "expense", "due_date": "2026-12-18"}
+        for bad in ({"interval": "0"}, {"occurrence_limit": "-1"}, {"end_date": "2026-12-17"}):
+            self.assertEqual(self.client.post("/api/upcoming", json=fields | {"frequency": "day"} | bad).status_code, 422)
+
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_preview_applies_to_edited_occurrences_only(self, clock):
+        fields = {"kind": "expense", "due_date": "2027-02-01"}
+        self.client.post("/api/upcoming", json=fields)
+        self.client.post("/api/upcoming", json=fields | {
+            "frequency": "year", "due_date": "2026-12-19",
+        })
+        first = self.client.get("/api/upcoming").json()["items"][0]
+        self.assertEqual(self.client.put("/api/upcoming/" + first["uuid"], json=fields).status_code, 204)
+        items = self.client.get("/api/upcoming").json()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertIsNone(items[0]["schedule_uuid"])
+        clock.return_value = "2027-01-02"
+        self.assertEqual(len(self.client.get("/api/upcoming").json()["items"]), 2)
+
     def test_empty_dashboard_and_default_date(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
@@ -342,11 +412,19 @@ class WebPageTests(unittest.TestCase):
     @patch("database.ledger_today", return_value="2026-12-18")
     @patch("web_app.ledger_today", return_value="2026-12-18")
     def test_upcoming_backdate_and_trash_lifecycle(self, api_clock, report_clock):
-        fields = {"kind": "expense", "due_date": "2026-12-19", "expected_amount": "900"}
+        self.check_upcoming_lifecycle({})
+
+    @patch("database.ledger_today", return_value="2026-12-18")
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_recurring_trash_lifecycle(self, api_clock, report_clock):
+        self.check_upcoming_lifecycle({"frequency": "month", "end_date": "2026-12-19"})
+
+    def check_upcoming_lifecycle(self, settings):
+        fields = {"kind": "expense", "due_date": "2026-12-19", "expected_amount": "900"} | settings
         self.assertEqual(self.client.post("/api/upcoming", json=fields).status_code, 204)
         item = self.client.get("/api/upcoming").json()["items"][0]
         path = f'/api/upcoming/{item["uuid"]}'
-        self.assertEqual(self.client.put(path, json=fields | {"due_date": "2026-12-15"}).status_code, 204)
+        self.assertEqual(self.client.put(path, json={"kind": "expense", "due_date": "2026-12-15"}).status_code, 204)
         confirm = {"amount": "750", "actual_date": "2026-11-30", "account_id": str(self.cash)}
         self.assertEqual(self.client.post(path + "/confirm", json=confirm | {"actual_date": "2026-12-19"}).status_code, 422)
         self.assertEqual(self.client.post(path + "/confirm", json=confirm).status_code, 200)
@@ -369,7 +447,7 @@ class WebPageTests(unittest.TestCase):
         fields = {"kind": "expense", "due_date": "2026-12-19"}
         self.assertEqual(self.client.post("/api/upcoming", json=fields | {"expected_amount": "0"}).status_code, 422)
         self.assertEqual(self.client.post("/api/upcoming", json=fields).status_code, 204)
-        self.assertEqual(self.client.post("/api/upcoming", json=fields | {"due_date": "2026-12-15"}).status_code, 204)
+        self.assertEqual(self.client.post("/api/upcoming", json={"kind": "expense", "due_date": "2026-12-15"}).status_code, 204)
         items = self.client.get("/api/upcoming").json()["items"]
         self.assertEqual([item["due_date"] for item in items], ["2026-12-15", "2026-12-19"])
         path = f'/api/upcoming/{items[0]["uuid"]}'

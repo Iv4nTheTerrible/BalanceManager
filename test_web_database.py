@@ -1,4 +1,7 @@
 import sqlite3
+from datetime import date
+
+import recurrence
 import tempfile
 import unittest
 from contextlib import closing
@@ -131,7 +134,7 @@ class WebDatabaseTests(unittest.TestCase):
                     old.execute(f"PRAGMA user_version = {version}")
 
                 with closing(database.connect_web_database(old_path)) as reopened:
-                    self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 6)
+                    self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], database.WEB_SCHEMA_VERSION)
                     self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
                     self.assertEqual(database.get_web_accounts(reopened), [(1, "Cash", 4000, "personal")])
                     self.assertIsNone(database.get_account_by_id(reopened, 2))
@@ -146,11 +149,42 @@ class WebDatabaseTests(unittest.TestCase):
                     self.assertEqual(new_id, 10)
                 self.assertFalse(database.initialize_web_database(100, old_path))
 
+    def test_upgrade_v6_preserves_one_time_items(self):
+        db = self.connection
+        values = ("income", "2026-12-17", None, "Refund", self.cash)
+        pending, confirmed, cancelled = [database.save_upcoming_item(db, values) for _ in range(3)]
+        database.confirm_upcoming_item(db, confirmed, 700, "2026-12-18", self.cash)
+        database.cancel_upcoming_item(db, cancelled)
+        before = database.get_upcoming_items(db)
+        with db:
+            db.execute("""CREATE TABLE legacy AS SELECT id, uuid, kind, due_date, expected_amount,
+                          description, account_id, status, transaction_uuid, confirmed_at FROM upcoming_items""")
+            db.execute("DROP TABLE upcoming_items")
+            db.execute("DROP TABLE recurring_schedules")
+            db.execute("ALTER TABLE legacy RENAME TO upcoming_items")
+            db.execute("PRAGMA user_version = 6")
+        with closing(database.connect_web_database(self.path)) as migrated:
+            self.assertEqual(database.get_upcoming_items(migrated), before)
+            self.assertEqual(database.upcoming_confirmation(migrated, pending)[0], "pending")
+            self.assertEqual(database.upcoming_confirmation(migrated, cancelled)[0], "cancelled")
+            self.assertEqual(database.get_total_balance(migrated), 5700)
+
+    def test_month_end_and_leap_anchors(self):
+        start = date(2024, 1, 31)
+        self.assertEqual(list(recurrence.dates(start, "month", 1, start, date(2024, 3, 31))),
+                         [start, date(2024, 2, 29), date(2024, 3, 31)])
+        leap = date(2024, 2, 29)
+        self.assertEqual(list(recurrence.dates(leap, "year", 1, date(2027, 1, 1), date(2028, 3, 1))),
+                         [date(2027, 2, 28), date(2028, 2, 29)])
+        self.assertEqual(list(recurrence.dates(start, "month", 3, date(2024, 4, 1), date(2024, 7, 31))),
+                         [date(2024, 4, 30), date(2024, 7, 31)])
+
     def test_upcoming_migration_retains_version_five_ledger(self):
         transaction_id = self.add_expense(self.cash)
         before = database.get_recent_transactions(self.connection, include_uuid=True)
         with self.connection:
             self.connection.execute("DROP TABLE upcoming_items")
+            self.connection.execute("DROP TABLE recurring_schedules")
             self.connection.execute("PRAGMA user_version = 5")
         with closing(database.connect_web_database(self.path)) as migrated:
             self.assertEqual(database.get_recent_transactions(migrated, include_uuid=True), before)

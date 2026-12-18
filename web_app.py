@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
+import recurrence
 from database import (
     WEB_DATABASE_PATH,
     cancel_upcoming_item,
@@ -60,6 +61,10 @@ class AccountFields(BaseModel):
 
 
 class UpcomingFields(BaseModel):
+    frequency: Literal["never", "day", "week", "month", "year"] = "never"
+    interval: str = "1"
+    end_date: str = ""
+    occurrence_limit: str = ""
     kind: Literal["income", "expense"]
     due_date: str = ""
     expected_amount: str | None = None
@@ -227,29 +232,57 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
             row["totals"] = {key: str(value) for key, value in row["totals"].items()}
         return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/recurring")
+    def recurring_data():
+        return load_upcoming(only_schedules=True)
+
     @app.get("/api/upcoming")
     def upcoming_data():
+        return load_upcoming(only_schedules=False)
+
+    def load_upcoming(only_schedules):
+        today = ledger_today()
         with closing(connect_web_database(database_path)) as connection:
-            connection.execute("BEGIN")
-            items = get_upcoming_items(connection)
-            accounts = get_web_accounts(connection)
-        for item in items:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                recurrence.generate(connection, today)
+                schedules = recurrence.schedules(connection)
+                items = [] if only_schedules else get_upcoming_items(connection, today)
+                accounts = get_web_accounts(connection)
+        for item in items + schedules:
             for key in ("expected_amount", "actual_amount", "account_id"):
-                if item[key] is not None:
+                if item.get(key) is not None:
                     item[key] = str(item[key])
+        if only_schedules:
+            return JSONResponse({"schedules": schedules}, headers={"Cache-Control": "no-store"})
         return JSONResponse({
-            "today": ledger_today(), "items": items,
+            "today": today, "items": items, "schedules": schedules,
             "accounts": [{"id": str(id), "name": name, "balance": str(balance)}
                          for id, name, balance, _ in accounts],
         }, headers={"Cache-Control": "no-store"})
 
-    def save_upcoming_data(fields, item_uuid=None):
+    def save_upcoming_data(fields, item_uuid=None, schedule_uuid=None):
         due_date = fields.due_date.strip()
         expected_text = (fields.expected_amount or "").strip()
         account_text = (fields.account_id or "").strip()
         expected_amount = positive_integer(expected_text)
         account_id = positive_integer(account_text)
         errors = {}
+        repeating = fields.frequency != "never"
+        interval = positive_integer(fields.interval)
+        limit = positive_integer(fields.occurrence_limit)
+        end = fields.end_date.strip()
+        if repeating:
+            if item_uuid:
+                errors["transaction"] = "Edit recurrence from the Recurring tab."
+            if not interval:
+                errors["interval"] = "Enter a positive whole number."
+            if fields.occurrence_limit and not limit:
+                errors["occurrence_limit"] = "Enter a positive whole number."
+            if end and (not valid_date(end) or end < due_date or limit):
+                errors["end_date"] = "Choose a valid end date on or after the start, or a count."
+        elif schedule_uuid:
+            errors["transaction"] = "Choose a repeat frequency."
         if not valid_date(due_date):
             errors["due_date"] = "Enter a valid due date."
         if expected_text and expected_amount is None:
@@ -260,9 +293,16 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
             if errors:
                 return JSONResponse({"errors": errors}, status_code=422)
             try:
-                result = save_upcoming_item(connection, (
+                values = (
                     fields.kind, due_date, expected_amount, fields.description.strip(), account_id,
-                ), item_uuid)
+                )
+                if repeating:
+                    result = recurrence.change(
+                        connection, ledger_today(), "edit" if schedule_uuid else "create",
+                        schedule_uuid, (*values, fields.frequency, interval, end or None, limit),
+                    )
+                else:
+                    result = save_upcoming_item(connection, values, item_uuid)
             except sqlite3.IntegrityError as error:
                 raise HTTPException(409, "The selected account is no longer available.") from error
         if result is None:
@@ -275,6 +315,25 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
     @app.put("/api/upcoming/{item_uuid}", status_code=204)
     def edit_upcoming(item_uuid: UUID, fields: UpcomingFields):
         return save_upcoming_data(fields, str(item_uuid))
+
+    @app.put("/api/recurring/{schedule_uuid}", status_code=204)
+    def edit_schedule(schedule_uuid: UUID, fields: UpcomingFields):
+        return save_upcoming_data(fields, schedule_uuid=str(schedule_uuid))
+
+    @app.post("/api/recurring/{schedule_uuid}/{action}", status_code=204)
+    def change_schedule(schedule_uuid: UUID, action: Literal["pause", "resume", "end"]):
+        with closing(connect_web_database(database_path)) as connection:
+            if not recurrence.change(connection, ledger_today(), action, str(schedule_uuid)):
+                raise HTTPException(409, "This schedule is no longer available for that action.")
+
+    @app.post("/api/upcoming/{item_uuid}/skip", status_code=204)
+    def skip_occurrence(item_uuid: UUID):
+        with closing(connect_web_database(database_path)) as connection, connection:
+            if not connection.execute("""
+                UPDATE upcoming_items SET status='skipped'
+                WHERE uuid=? AND status='pending' AND schedule_uuid IS NOT NULL
+            """, (str(item_uuid),)).rowcount:
+                raise HTTPException(409, "This occurrence is no longer pending.")
 
     @app.post("/api/upcoming/{item_uuid}/cancel", status_code=204)
     def cancel_upcoming(item_uuid: UUID):
@@ -290,7 +349,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
                 raise HTTPException(404, "This upcoming item could not be found.")
             if item[0] == "confirmed":
                 return {"transaction_uuid": item[1]}
-            if item[0] == "cancelled":
+            if item[0] != "pending":
                 raise HTTPException(409, "This item was cancelled.")
 
             today = ledger_today()

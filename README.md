@@ -103,6 +103,14 @@ each time you return to Reports, so correcting a date also updates past periods.
 Use **Upcoming** to schedule an **In** or **Out** with a due date. Leave the
 expected amount blank if you only know when it is due. Enter the actual amount
 and choose an account when confirming. A blank actual date uses today in Japan.
+
+**Repeat** defaults to **Never**. Choose a frequency for recurring items,
+with an optional end date or occurrence count. **Pending** shows overdue
+occurrences and the next 30 days, plus all one-time items. Opening Upcoming
+catches up missed dates without posting money. Skips count toward a schedule's
+limit. Paused dates do not. Use **Recurring** to edit, pause, resume or end a
+schedule. Individual edits survive schedule changes and pauses.
+
 Use the sun or moon button in the header to switch between light and dark mode.
 
 FastAPI serves the Flutter build and the JSON API from the same local address.

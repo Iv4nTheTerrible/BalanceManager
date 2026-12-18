@@ -4,9 +4,11 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import recurrence
+
 
 WEB_DATABASE_PATH = Path(__file__).with_name("balance_manager_v2.db")
-WEB_SCHEMA_VERSION = 6
+WEB_SCHEMA_VERSION = 7
 JAPAN_TIME = timezone(timedelta(hours=9))
 
 
@@ -38,7 +40,14 @@ def _upgrade_web_database(connection, version):
         _upgrade_record_only_accounts(connection, version)
     if version < 5:
         _add_ledger_foundation(connection, inferred=True)
+    if version == 6:
+        connection.execute("ALTER TABLE upcoming_items RENAME TO upcoming_v6")
     _add_upcoming_items(connection)
+    if version == 6:
+        columns = ("id, uuid, kind, due_date, expected_amount, description, account_id, "
+                   "status, transaction_uuid, confirmed_at")
+        connection.execute(f"INSERT INTO upcoming_items ({columns}) SELECT {columns} FROM upcoming_v6")
+        connection.execute("DROP TABLE upcoming_v6")
 
 
 def _upgrade_record_only_accounts(connection, version):
@@ -141,6 +150,7 @@ def _add_ledger_foundation(connection, *, inferred):
 
 
 def _add_upcoming_items(connection):
+    recurrence.create_schema(connection)
     connection.execute("""
         CREATE TABLE upcoming_items (
             id INTEGER PRIMARY KEY,
@@ -151,9 +161,14 @@ def _add_upcoming_items(connection):
                 (typeof(expected_amount) = 'integer' AND expected_amount > 0)),
             description TEXT NOT NULL,
             account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
-            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'cancelled', 'skipped')),
             transaction_uuid TEXT UNIQUE,
             confirmed_at TEXT,
+            schedule_uuid TEXT REFERENCES recurring_schedules(uuid),
+            occurrence_date TEXT,
+            edited INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(schedule_uuid, occurrence_date),
+            CHECK ((schedule_uuid IS NULL) = (occurrence_date IS NULL)),
             CHECK ((status = 'confirmed') = (transaction_uuid IS NOT NULL AND confirmed_at IS NOT NULL))
         )
         """)
@@ -170,7 +185,7 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
         version = _web_schema_version(connection)
-        if version in (2, 3, 4, 5):
+        if version in (2, 3, 4, 5, 6):
             _upgrade_web_database(connection, version)
             return False
         if version == WEB_SCHEMA_VERSION:
@@ -203,10 +218,10 @@ def connect_web_database(database_path=WEB_DATABASE_PATH):
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         version = _web_schema_version(connection)
-        if version in (2, 3, 4, 5):
+        if version in (2, 3, 4, 5, 6):
             with _transaction_edit(connection):
                 version = _web_schema_version(connection)
-                if version in (2, 3, 4, 5):
+                if version in (2, 3, 4, 5, 6):
                     _upgrade_web_database(connection, version)
             version = _web_schema_version(connection)
         if version != WEB_SCHEMA_VERSION:
@@ -306,9 +321,9 @@ def _insert_transaction(connection, transaction_type, amount, description, date,
     return cursor.lastrowid
 
 
-def get_upcoming_items(connection):
+def get_upcoming_items(connection, today=None):
     cursor = connection.execute("""
-        SELECT upcoming_items.uuid, upcoming_items.kind, due_date, expected_amount,
+        SELECT schedule_uuid, occurrence_date, upcoming_items.uuid, upcoming_items.kind, due_date, expected_amount,
                upcoming_items.description, upcoming_items.account_id, planned.name AS account_name,
                upcoming_items.status, transaction_uuid, transactions.amount AS actual_amount,
                transactions.date AS actual_date, actual.name AS actual_account_name,
@@ -321,8 +336,10 @@ def get_upcoming_items(connection):
         LEFT JOIN accounts AS actual ON actual.id = transactions.account_id
         LEFT JOIN purged_transactions ON purged_transactions.uuid = upcoming_items.transaction_uuid
         WHERE upcoming_items.status IN ('pending', 'confirmed')
+          AND (schedule_uuid IS NULL OR upcoming_items.status = 'confirmed'
+               OR :today IS NULL OR due_date <= date(:today, '+30 days'))
         ORDER BY due_date, upcoming_items.id
-        """)
+        """, {"today": today})
     columns = [column[0] for column in cursor.description]
     return [dict(zip(columns, row)) for row in cursor]
 
@@ -337,7 +354,7 @@ def save_upcoming_item(connection, values, item_uuid=None):
                 """, (*values, item_uuid))
         else:
             cursor = connection.execute("""
-                UPDATE upcoming_items SET kind = ?, due_date = ?, expected_amount = ?, description = ?, account_id = ?
+                UPDATE upcoming_items SET edited = (schedule_uuid IS NOT NULL), kind = ?, due_date = ?, expected_amount = ?, description = ?, account_id = ?
                 WHERE uuid = ? AND status = 'pending'
                 """, (*values, item_uuid))
             if not cursor.rowcount:
@@ -348,7 +365,7 @@ def save_upcoming_item(connection, values, item_uuid=None):
 def cancel_upcoming_item(connection, item_uuid):
     with connection:
         cursor = connection.execute(
-            "UPDATE upcoming_items SET status = 'cancelled' WHERE uuid = ? AND status = 'pending'",
+            "UPDATE upcoming_items SET status = 'cancelled' WHERE schedule_uuid IS NULL AND uuid = ? AND status = 'pending'",
             (item_uuid,),
         )
     return bool(cursor.rowcount)
@@ -364,7 +381,7 @@ def upcoming_confirmation(connection, item_uuid):
 def confirm_upcoming_item(connection, item_uuid, amount, actual_date, account_id):
     with _transaction_edit(connection):
         item = upcoming_confirmation(connection, item_uuid)
-        if item is None or item[0] == 'cancelled':
+        if item is None or item[0] not in ('pending', 'confirmed'):
             return None
         status, transaction_uuid, kind, description = item
         if status == 'confirmed':

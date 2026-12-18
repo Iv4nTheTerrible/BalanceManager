@@ -20,7 +20,7 @@ class UpcomingScreen extends StatefulWidget {
 
 class _UpcomingScreenState extends State<UpcomingScreen> {
   Future<UpcomingData>? schedule;
-  bool showConfirmed = false;
+  int section = 0;
 
   @override
   void initState() {
@@ -57,31 +57,44 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
     if (confirm) notify('Transaction confirmed.');
   }
 
-  Future<void> cancelItem(UpcomingItem item) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Cancel upcoming item?'),
-        content: Text(item.label),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Keep item'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Cancel item'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || accepted != true) return;
+  Future<void> change(UpcomingItem item, String action) async {
+    final label = action == 'cancel'
+        ? 'Cancel item'
+        : action[0].toUpperCase() + action.substring(1);
+    if (action != 'resume') {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('$label ${item.label}?'),
+          content: Text(switch (action) {
+            'end' =>
+              'Remove pending occurrences from today onward and stop this schedule. Overdue and confirmed items stay.',
+            'pause' =>
+              'Suspend automatic occurrences until resumed. Individually edited items stay.',
+            'skip' => 'Skip only the occurrence due ${item.dueDate}.',
+            _ => 'Remove this pending item.',
+          }),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Go back'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(label),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || accepted != true) return;
+    }
     try {
-      await widget.api.update('POST', 'upcoming/${item.uuid}/cancel');
+      final base = item.isSchedule ? 'recurring' : 'upcoming';
+      await widget.api.update('POST', '$base/${item.uuid}/$action');
     } on SaveError catch (error) {
-      notify(error.fields['transaction'] ?? 'Could not cancel the item.');
+      notify(error.fields['transaction'] ?? 'Could not update the item.');
     } catch (_) {
-      notify('Could not confirm cancellation.');
+      notify('Could not update the item.');
     }
     if (mounted) setState(load);
   }
@@ -119,9 +132,11 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
         );
       }
       final data = snapshot.requireData;
-      final items = data.items
-          .where((item) => item.confirmed == showConfirmed)
-          .toList();
+      final items = section == 2
+          ? data.schedules
+          : data.items
+                .where((item) => item.confirmed == (section == 1))
+                .toList();
       return ListView(
         padding: const EdgeInsets.symmetric(vertical: 24),
         children: [
@@ -148,21 +163,26 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
           const SizedBox(height: 16),
           Align(
             alignment: Alignment.centerLeft,
-            child: SegmentedButton<bool>(
+            child: SegmentedButton<int>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: false, label: Text('Pending')),
-                ButtonSegment(value: true, label: Text('Confirmed')),
+                ButtonSegment(value: 0, label: Text('Pending')),
+                ButtonSegment(value: 1, label: Text('Confirmed')),
+                ButtonSegment(value: 2, label: Text('Recurring')),
               ],
-              selected: {showConfirmed},
+              selected: {section},
               onSelectionChanged: (choice) =>
-                  setState(() => showConfirmed = choice.single),
+                  setState(() => section = choice.single),
             ),
           ),
           const SizedBox(height: 12),
           if (items.isEmpty)
             Text(
-              showConfirmed ? 'No confirmed items yet.' : 'No pending items.',
+              section == 2
+                  ? 'No recurring schedules yet.'
+                  : section == 1
+                  ? 'No confirmed items yet.'
+                  : 'No pending items.',
             ),
           for (final item in items)
             Card.outlined(
@@ -181,7 +201,15 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
                           item.label,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        if (!item.confirmed &&
+                        if (item.recurring)
+                          const Chip(
+                            avatar: Icon(Icons.repeat, size: 16),
+                            label: Text('Recurring'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        if (item.isSchedule) Chip(label: Text(item.status)),
+                        if (!item.isSchedule &&
+                            !item.confirmed &&
                             item.dueDate.compareTo(data.today) < 0)
                           Text(
                             'Overdue',
@@ -191,7 +219,14 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
                           ),
                       ],
                     ),
-                    Text('${item.direction} · Due ${item.dueDate}'),
+                    if (item.isSchedule) ...[
+                      Text(
+                        '${item.direction} - ${item.cadence} from ${item.dueDate}',
+                      ),
+                      if (item.endDate != null) Text('Through ${item.endDate}'),
+                      if (item.limit != null) Text('${item.limit} occurrences'),
+                    ] else
+                      Text('${item.direction} · Due ${item.dueDate}'),
                     Text(
                       item.expectedAmount == null
                           ? 'Expected amount unknown'
@@ -206,7 +241,31 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
                       const Text('Linked transaction is in Trash'),
                     if (item.transactionStatus == 'deleted')
                       const Text('Linked transaction was permanently deleted'),
-                    if (!item.confirmed)
+                    if (item.isSchedule && item.status != 'ended')
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: () => openForm(data, item: item),
+                            child: const Text('Edit schedule'),
+                          ),
+                          if (item.status == 'paused')
+                            TextButton(
+                              onPressed: () => change(item, 'resume'),
+                              child: const Text('Resume'),
+                            )
+                          else
+                            TextButton(
+                              onPressed: () => change(item, 'pause'),
+                              child: const Text('Pause'),
+                            ),
+                          TextButton(
+                            onPressed: () => change(item, 'end'),
+                            child: const Text('End'),
+                          ),
+                        ],
+                      ),
+                    if (!item.isSchedule && !item.confirmed)
                       Wrap(
                         spacing: 8,
                         runSpacing: 4,
@@ -218,11 +277,18 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
                           ),
                           TextButton(
                             onPressed: () => openForm(data, item: item),
-                            child: const Text('Edit'),
+                            child: Text(
+                              item.recurring ? 'Edit occurrence' : 'Edit',
+                            ),
                           ),
                           TextButton(
-                            onPressed: () => cancelItem(item),
-                            child: const Text('Cancel item'),
+                            onPressed: () => change(
+                              item,
+                              item.recurring ? 'skip' : 'cancel',
+                            ),
+                            child: Text(
+                              item.recurring ? 'Skip' : 'Cancel item',
+                            ),
                           ),
                         ],
                       ),
@@ -257,30 +323,80 @@ class UpcomingForm extends StatefulWidget {
 class _UpcomingFormState extends State<UpcomingForm> {
   late final amount = TextEditingController(text: widget.item?.expectedAmount);
   late final date = TextEditingController(
-    text: widget.confirming ? '' : widget.item?.dueDate,
+    text: widget.confirming ? '' : widget.item?.dueDate ?? widget.data.today,
   );
   late final description = TextEditingController(
     text: widget.item?.description,
   );
-  late String kind = widget.item?.kind ?? 'income';
+  late String kind = widget.item?.kind ?? 'expense';
   late String? account =
       widget.item?.accountId ?? (widget.confirming ? null : '');
   Map<String, String> errors = {};
   bool saving = false;
 
+  late final end = TextEditingController(text: widget.item?.endDate);
+  late final count = TextEditingController(
+    text: widget.item?.limit?.toString(),
+  );
+  late final interval = TextEditingController(
+    text: (widget.item?.interval ?? 1).toString(),
+  );
+  late String unit = widget.item?.frequency ?? 'day';
+  late String repeat = widget.item?.frequency == null
+      ? 'never'
+      : widget.item!.interval == 1
+      ? unit
+      : unit == 'week' && widget.item!.interval == 2
+      ? 'fortnight'
+      : 'custom';
+  late String ending = widget.item?.limit != null
+      ? 'count'
+      : widget.item?.endDate != null
+      ? 'date'
+      : 'never';
+  bool get scheduling => widget.item == null || widget.item!.isSchedule;
+
+  Widget choice(
+    String label,
+    String value,
+    Map<String, String> options,
+    ValueChanged<String> select,
+  ) => DropdownButtonFormField<String>(
+    key: ValueKey(label),
+    initialValue: value,
+    isExpanded: true,
+    decoration: InputDecoration(labelText: label),
+    items: [
+      for (final e in options.entries)
+        DropdownMenuItem(value: e.key, child: Text(e.value)),
+    ],
+    onChanged: saving ? null : (v) => setState(() => select(v!)),
+  );
+
+  Widget number(String label, TextEditingController controller, String field) =>
+      TextField(
+        controller: controller,
+        enabled: !saving,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(labelText: label, errorText: errors[field]),
+      );
+
   @override
   void dispose() {
+    end.dispose();
+    interval.dispose();
+    count.dispose();
     amount.dispose();
     date.dispose();
     description.dispose();
     super.dispose();
   }
 
-  Future<void> pickDate() async {
+  Future<void> pickDate(TextEditingController field) async {
     final today = DateTime.parse(widget.data.today);
     final first = DateTime(1);
     final last = widget.confirming ? today : DateTime(9999, 12, 31);
-    final typed = DateTime.tryParse(date.text);
+    final typed = DateTime.tryParse(field.text);
     final selected = await showDatePicker(
       context: context,
       firstDate: first,
@@ -291,11 +407,15 @@ class _UpcomingFormState extends State<UpcomingForm> {
           : today,
     );
     if (mounted && selected != null)
-      date.text = selected.toIso8601String().split('T').first;
+      field.text = selected.toIso8601String().split('T').first;
   }
 
   Future<void> save() async {
     if (saving) return;
+    if (repeat != 'never' && ending == 'count' && count.text.trim().isEmpty) {
+      setState(() => errors = {'occurrence_limit': 'Enter a count.'});
+      return;
+    }
     setState(() {
       saving = true;
       errors = {};
@@ -311,9 +431,27 @@ class _UpcomingFormState extends State<UpcomingForm> {
       } else {
         await widget.api.update(
           item == null ? 'POST' : 'PUT',
-          item == null ? 'upcoming' : 'upcoming/${item.uuid}',
+          item == null
+              ? 'upcoming'
+              : item.isSchedule
+              ? 'recurring/${item.uuid}'
+              : 'upcoming/${item.uuid}',
           {
             'kind': kind,
+            if (scheduling && repeat != 'never') ...{
+              'frequency': repeat == 'custom'
+                  ? unit
+                  : repeat == 'fortnight'
+                  ? 'week'
+                  : repeat,
+              'interval': repeat == 'custom'
+                  ? interval.text
+                  : repeat == 'fortnight'
+                  ? '2'
+                  : '1',
+              if (ending == 'date') 'end_date': end.text,
+              if (ending == 'count') 'occurrence_limit': count.text,
+            },
             'due_date': date.text,
             'expected_amount': amount.text,
             'description': description.text,
@@ -349,6 +487,8 @@ class _UpcomingFormState extends State<UpcomingForm> {
               ? 'Confirm ${widget.item!.direction}'
               : (widget.item == null
                     ? 'Add upcoming item'
+                    : widget.item!.isSchedule
+                    ? 'Edit schedule'
                     : 'Edit upcoming item'),
         ),
         content: SizedBox(
@@ -383,7 +523,7 @@ class _UpcomingFormState extends State<UpcomingForm> {
                   errorText: errors[confirming ? 'actual_date' : 'due_date'],
                   suffixIcon: IconButton(
                     tooltip: 'Choose date',
-                    onPressed: saving ? null : pickDate,
+                    onPressed: saving ? null : () => pickDate(date),
                     icon: const Icon(Icons.calendar_today_outlined),
                   ),
                 ),
@@ -430,6 +570,51 @@ class _UpcomingFormState extends State<UpcomingForm> {
                     ? null
                     : (choice) => setState(() => account = choice),
               ),
+              if (scheduling) ...[
+                choice('Repeat', repeat, {
+                  if (widget.item == null) 'never': 'Never',
+                  'day': 'Daily',
+                  'week': 'Weekly',
+                  'fortnight': 'Every two weeks',
+                  'month': 'Monthly',
+                  'year': 'Yearly',
+                  'custom': 'Custom',
+                }, (v) => repeat = v),
+                if (repeat == 'custom') ...[
+                  number('Every', interval, 'interval'),
+                  choice('Unit', unit, const {
+                    'day': 'Days',
+                    'week': 'Weeks',
+                    'month': 'Months',
+                    'year': 'Years',
+                  }, (v) => unit = v),
+                ],
+                if (repeat != 'never') ...[
+                  choice('Ends', ending, const {
+                    'never': 'Never',
+                    'date': 'On a date',
+                    'count': 'After a number of occurrences',
+                  }, (v) => ending = v),
+                  if (ending == 'count')
+                    number('Occurrences', count, 'occurrence_limit'),
+                  if (ending == 'date')
+                    TextField(
+                      controller: end,
+                      enabled: !saving,
+                      keyboardType: TextInputType.datetime,
+                      decoration: InputDecoration(
+                        labelText: 'End date',
+                        hintText: 'YYYY-MM-DD',
+                        errorText: errors['end_date'],
+                        suffixIcon: IconButton(
+                          tooltip: 'Choose end date',
+                          onPressed: saving ? null : () => pickDate(end),
+                          icon: const Icon(Icons.calendar_today_outlined),
+                        ),
+                      ),
+                    ),
+                ],
+              ],
               if (errors['transaction'] case final String message)
                 Semantics(liveRegion: true, child: Text(message)),
             ],

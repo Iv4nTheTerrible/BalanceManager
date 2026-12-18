@@ -7,7 +7,8 @@ import 'transaction_search.dart';
 import 'reports.dart';
 import 'upcoming.dart';
 
-const forest = Color(0xff153d30);
+import 'appearance.dart';
+import 'balance_banner.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized().ensureSemantics();
@@ -42,28 +43,12 @@ class _BalanceManagerState extends State<BalanceManager> {
     }
   }
 
-  ThemeData theme(Brightness brightness) {
-    final colors = ColorScheme.fromSeed(
-      seedColor: forest,
-      brightness: brightness,
-    );
-    return ThemeData(
-      fontFamily: 'BalanceManager Roboto',
-      colorScheme: colors,
-      scaffoldBackgroundColor: colors.surface,
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'BalanceManager',
     debugShowCheckedModeBanner: false,
-    theme: theme(Brightness.light),
-    darkTheme: theme(Brightness.dark),
+    theme: ledgerTheme(Brightness.light),
+    darkTheme: ledgerTheme(Brightness.dark),
     themeMode: dark ? ThemeMode.dark : ThemeMode.light,
     home: LedgerScreen(onToggleTheme: toggleTheme),
   );
@@ -100,6 +85,16 @@ class _LedgerScreenState extends State<LedgerScreen> {
       : LedgerView.dashboard;
   bool inactive = false;
   TransactionSearch search = TransactionSearch();
+
+  void selectView(LedgerView destination) {
+    if (destination == view) return;
+    setState(() {
+      view = destination;
+      if (view != LedgerView.reports && view != LedgerView.upcoming) {
+        loadLedger();
+      }
+    });
+  }
 
   void historyFor(Account account) {
     setState(() {
@@ -272,16 +267,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
                       tooltip: 'Navigation menu',
                       icon: const Icon(Icons.menu),
                       position: PopupMenuPosition.under,
-                      onSelected: (destination) {
-                        if (destination == view) return;
-                        setState(() {
-                          view = destination;
-                          if (view != LedgerView.reports &&
-                              view != LedgerView.upcoming) {
-                            loadLedger();
-                          }
-                        });
-                      },
+                      onSelected: selectView,
                       itemBuilder: (context) => [
                         for (final destination in LedgerView.values)
                           PopupMenuItem(
@@ -323,7 +309,13 @@ class _LedgerScreenState extends State<LedgerScreen> {
                             'BalanceManager',
                             style: theme.textTheme.titleLarge,
                           ),
-                          const SizedBox(width: 24),
+                          const SizedBox(width: 14),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 18,
+                            color: theme.colorScheme.outline,
+                          ),
+                          const SizedBox(width: 14),
                         ],
                         Expanded(
                           child: Text(
@@ -385,6 +377,10 @@ class _LedgerScreenState extends State<LedgerScreen> {
                           ? 'Results (${rows.length})'
                           : 'Recent transactions',
                       history: history,
+                      onViewAll: () {
+                        search = TransactionSearch();
+                        selectView(LedgerView.transactions);
+                      },
                       onAction: (action, transaction) =>
                           transactionAction(action, transaction, data),
                     );
@@ -400,7 +396,14 @@ class _LedgerScreenState extends State<LedgerScreen> {
                           child: Column(
                             children: [
                               if (view == LedgerView.dashboard) ...[
-                                BalancePanel(balance: data.balance),
+                                BalancePanel(
+                                  balance: data.balance,
+                                  count: data.accounts.length,
+                                  onAccounts: () {
+                                    inactive = false;
+                                    selectView(LedgerView.accounts);
+                                  },
+                                ),
                                 const SizedBox(height: 20),
                               ],
                               if (history) ...[
@@ -500,45 +503,15 @@ class Panels extends StatelessWidget {
   );
 }
 
-class BalancePanel extends StatelessWidget {
-  const BalancePanel({super.key, required this.balance});
-
-  final String balance;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(28),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.primaryContainer,
-      borderRadius: BorderRadius.circular(18),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Total balance',
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onPrimaryContainer,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          yen(balance),
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onPrimaryContainer,
-            fontSize: 42,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.title, required this.child});
+  const Panel({
+    super.key,
+    this.trailing,
+    required this.title,
+    required this.child,
+  });
 
+  final Widget? trailing;
   final String title;
   final Widget child;
 
@@ -554,11 +527,21 @@ class Panel extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          header: true,
-          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+            ),
+            if (trailing != null) trailing!,
+          ],
         ),
-        const SizedBox(height: 18),
+        SizedBox(height: trailing == null ? 18 : 10),
         child,
       ],
     ),
@@ -571,17 +554,22 @@ class TransactionList extends StatelessWidget {
     required this.transactions,
     required this.title,
     required this.history,
+    required this.onViewAll,
     required this.onAction,
   });
 
   final List<Transaction> transactions;
   final String title;
   final bool history;
+  final VoidCallback onViewAll;
   final void Function(TransactionAction, Transaction) onAction;
 
   @override
   Widget build(BuildContext context) => Panel(
     title: title,
+    trailing: history
+        ? null
+        : TextButton(onPressed: onViewAll, child: const Text('View all')),
     child: transactions.isEmpty
         ? Text(history ? 'No matching transactions.' : 'No transactions yet.')
         : Column(
@@ -591,6 +579,7 @@ class TransactionList extends StatelessWidget {
                   transaction.label,
                   transaction.details,
                   transaction.signedAmount,
+                  kind: transaction.kind,
                   icon: transaction.locked
                       ? Icons.lock_outline
                       : transaction.kind == 'adjustment'
@@ -599,7 +588,11 @@ class TransactionList extends StatelessWidget {
                           'Withdraw' => Icons.atm,
                           'Deposit' => Icons.savings_outlined,
                           'Transfer' => Icons.swap_horiz,
-                          _ => null,
+                          _ => switch (transaction.kind) {
+                            'income' => Icons.south_west_rounded,
+                            'expense' => Icons.north_east_rounded,
+                            _ => Icons.people_outline,
+                          },
                         },
                   footer: transaction.deleted && !transaction.readOnly
                       ? Wrap(
@@ -657,15 +650,16 @@ class LedgerRow extends StatelessWidget {
     super.key,
     this.action,
     this.footer,
-    this.icon,
+    required this.icon,
+    required this.kind,
   });
-
+  final String kind;
   final String label;
   final String detail;
   final String amount;
   final Widget? action;
   final Widget? footer;
-  final IconData? icon;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -676,14 +670,8 @@ class LedgerRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 20,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(width: 8),
-            ],
+            EntryIcon(icon, entryColor(context, kind)),
+            const SizedBox(width: 12),
             Expanded(
               flex: 3,
               child: Column(
@@ -706,7 +694,12 @@ class LedgerRow extends StatelessWidget {
                 child: Text(
                   amount,
                   textAlign: TextAlign.end,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: kind == "income" || kind == "expense"
+                        ? entryColor(context, kind)
+                        : null,
+                  ),
                 ),
               ),
             ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'ledger.dart';
+import 'appearance.dart';
 
 const categories = {
   'cash': ('Cash', Icons.payments_outlined),
@@ -105,9 +106,9 @@ class _AccountsViewState extends State<AccountsView> {
               padding: const EdgeInsets.fromLTRB(14, 16, 4, 16),
               child: Row(
                 children: [
-                  Icon(
+                  EntryIcon(
                     categories[a.category]!.$2,
-                    color: theme.colorScheme.primary,
+                    theme.colorScheme.primary,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -126,7 +127,7 @@ class _AccountsViewState extends State<AccountsView> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       yen(a.balance),
                       textAlign: TextAlign.end,

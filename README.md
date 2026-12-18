@@ -80,6 +80,14 @@ Choose **Others** to log a payment made with someone else's money. It
 appears in **Recent transactions** and **Transactions** and leaves your total unchanged. On startup,
 existing entries from **Payments for others** move to this category.
 
+Choose **Transfer** to move whole yen between two different accounts.
+The source must have sufficient funds. Moving money into Cash appears as
+**Withdraw** and moving money out of Cash appears as **Deposit**. Each
+movement appears once and leaves your total, income and spending unchanged.
+Editing, moving to Trash and restoring recalculate both sides together. If
+a reversal would overdraw an account, the app identifies that account and
+keeps the movement unchanged.
+
 **Recent transactions** shows the 10 most recently added entries outside Trash,
 ordered by when they were added. The date you enter can be earlier or later
 than the other dates in the list.

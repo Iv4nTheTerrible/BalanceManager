@@ -17,6 +17,9 @@ class Transaction {
   Transaction(Map<String, dynamic> data)
     : id = data['id'] as String,
       accountId = data['account_id'] as String?,
+      destinationId = data['destination_account_id'] as String?,
+      destination = data['destination_account_name'] as String?,
+      movement = data['movement'] as String?,
       description = data['description'] as String,
       account = data['account_name'] as String?,
       date = data['date'] as String,
@@ -24,7 +27,7 @@ class Transaction {
       kind = data['kind'] as String;
 
   final String id;
-  final String? accountId;
+  final String? accountId, destinationId, destination, movement;
   final String description;
   final String? account;
   final String date;
@@ -35,9 +38,13 @@ class Transaction {
   String get typeLabel => switch (kind) {
     'expense' => 'Out',
     'income' => 'In',
+    'transfer' => movement ?? 'Transfer',
     _ => 'Others',
   };
-  String get label => description.isEmpty ? typeLabel : description;
+  String get label => movement == null
+      ? (description.isEmpty ? typeLabel : description)
+      : (description.isEmpty ? typeLabel : '$typeLabel - $description');
+  String get route => '$account \u2192 $destination';
   String get signedAmount =>
       '${kind == 'expense'
           ? '−'

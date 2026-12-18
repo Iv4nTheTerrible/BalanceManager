@@ -107,6 +107,75 @@ class WebPageTests(unittest.TestCase):
         clock.return_value = "2027-01-02"
         self.assertEqual(len(self.client.get("/api/upcoming").json()["items"]), 2)
 
+    def transfer_accounts(self):
+        for name, balance in (("Bank A", "10000"), ("Bank C", "0")):
+            response = self.client.post("/api/accounts", json={"name": name, "balance": balance})
+            self.assertEqual(response.status_code, 204)
+        return [account["id"] for account in self.client.get("/api/dashboard").json()["accounts"]]
+
+    def test_transfer_history_edit_and_trash(self):
+        cash, bank, wallet = self.transfer_accounts()
+        fields = {"kind": "transfer", "amount": "10000", "date": database.ledger_today(),
+                  "account_id": bank, "destination_account_id": wallet}
+        api = "/api/transactions"
+        def check(balances, movement):
+            dashboard = self.client.get("/api/dashboard").json()
+            self.assertEqual(dashboard["balance"], "15000")
+            self.assertEqual([int(a["balance"]) for a in dashboard["accounts"]], balances)
+            self.assertEqual([t["movement"] for t in dashboard["transactions"]], [movement] if movement else [])
+            self.assertEqual(self.client.get("/api/reports").json(), report)
+            return dashboard["transactions"]
+
+        report = self.client.get("/api/reports").json()
+        self.assertEqual(self.client.post(api, json=fields).status_code, 204)
+        row, = check([5000, 0, 10000], "Transfer")
+        self.assertEqual(row["destination_account_name"], "Bank C")
+        self.assertEqual(self.client.get("/api/dashboard?history=true").json()["transactions"], [row])
+        path = api + "/" + row["id"]
+        revised = fields | {"amount": "1000", "destination_account_id": cash, "description": "ATM",
+                            "date": "2025-01-01"}
+        self.assertEqual(self.client.put(path, json=revised).status_code, 204)
+        updated, = check([6000, 9000, 0], "Withdraw")
+        self.assertEqual((updated["uuid"], updated["date"]), (row["uuid"], "2025-01-01"))
+        self.assertEqual(self.client.put(path, json=revised | {
+            "account_id": cash, "destination_account_id": bank,
+        }).status_code, 204)
+        check([4000, 11000, 0], "Deposit")
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        check([5000, 10000, 0], None)
+        self.assertEqual(self.client.post(path + "/restore").status_code, 204)
+        check([4000, 11000, 0], "Deposit")
+        self.client.delete(path)
+        self.assertEqual(self.client.delete(path + "/permanent").status_code, 204)
+        check([5000, 10000, 0], None)
+        self.assertEqual(self.client.post(path + "/restore").status_code, 404)
+        with closing(database.connect_web_database(self.path)) as db:
+            self.assertEqual(db.execute("SELECT uuid FROM purged_transactions").fetchone()[0], row["uuid"])
+
+    def test_block_overdraw_on_transfer_and_reversal(self):
+        cash, bank, wallet = self.transfer_accounts()
+        api = "/api/transactions"
+        fields = {"kind": "transfer", "amount": "10000", "date": database.ledger_today(),
+                  "account_id": bank, "destination_account_id": wallet}
+        for invalid in ({"amount": "0"}, {"amount": "10001"}, {"amount": "0.5"}, {"date": "1800-01-01"},
+                        {"account_id": ""}, {"destination_account_id": None}, {"destination_account_id": bank},
+                        {"destination_account_id": "99999"}):
+            self.assertEqual(self.client.post(api, json=fields | invalid).status_code, 422)
+        self.assertEqual(self.client.post(api, json=fields).status_code, 204)
+        path = api + "/" + self.client.get("/api/dashboard").json()["transactions"][0]["id"]
+        self.client.delete(path)
+        self.expense(account_id=bank)
+        self.assertEqual(self.client.post(path + "/restore").status_code, 409)
+        expense = self.client.get("/api/dashboard").json()["transactions"][0]
+        self.client.delete(api + "/" + expense["id"])
+        self.assertEqual(self.client.post(path + "/restore").status_code, 204)
+        self.expense(account_id=wallet)
+        before = self.client.get("/api/dashboard").json()
+        self.assertIn("Bank C", self.client.delete(path).json()["detail"])
+        self.assertEqual(self.client.put(path, json=fields | {"amount": "500"}).status_code, 422)
+        self.assertEqual(self.client.get("/api/dashboard").json(), before)
+        self.assertEqual(self.client.put(path, json=fields | {"amount": "9000"}).status_code, 204)
+
     def test_empty_dashboard_and_default_date(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)

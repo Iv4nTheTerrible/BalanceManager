@@ -163,6 +163,8 @@ class _LedgerScreenState extends State<LedgerScreen> {
             content: Text(
               permanent
                   ? '${transaction.label} · ${transaction.signedAmount} · ${transaction.date}\n\nThis will erase the entry from Trash.'
+                  : transaction.movement != null
+                  ? 'Move ${transaction.label} (${transaction.route}, ${transaction.signedAmount}) to Trash and reverse both balances?'
                   : transaction.forOthers
                   ? 'Move “${transaction.label}” to Trash?'
                   : 'Move “${transaction.label}” to Trash and reverse its balance change?',
@@ -598,8 +600,14 @@ class TransactionList extends StatelessWidget {
               for (final transaction in transactions)
                 LedgerRow(
                   transaction.label,
-                  '${transaction.account ?? transaction.typeLabel} · ${transaction.date}',
+                  '${transaction.movement != null ? transaction.route : transaction.account ?? transaction.typeLabel} · ${transaction.date}',
                   transaction.signedAmount,
+                  icon: switch (transaction.movement) {
+                    'Withdraw' => Icons.atm,
+                    'Deposit' => Icons.savings_outlined,
+                    'Transfer' => Icons.swap_horiz,
+                    _ => null,
+                  },
                   footer: showTrash
                       ? Wrap(
                           spacing: 8,
@@ -656,6 +664,7 @@ class LedgerRow extends StatelessWidget {
     super.key,
     this.action,
     this.footer,
+    this.icon,
   });
 
   final String label;
@@ -663,6 +672,7 @@ class LedgerRow extends StatelessWidget {
   final String amount;
   final Widget? action;
   final Widget? footer;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -673,6 +683,14 @@ class LedgerRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 20,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               flex: 3,
               child: Column(
@@ -743,7 +761,12 @@ class _EntryFormState extends State<EntryForm> {
     text: widget.transaction?.description,
   );
   late String? account = widget.transaction?.accountId;
-  String kind = 'expense';
+  late String? destination = widget.transaction?.destinationId;
+  late String kind = widget.transaction?.kind ?? 'expense';
+  bool get transfer => kind == 'transfer';
+  Account? get source =>
+      widget.data.accounts.where((a) => a.id == account).firstOrNull;
+
   String? message;
   bool saving = false;
   Map<String, String> errors = {};
@@ -767,6 +790,31 @@ class _EntryFormState extends State<EntryForm> {
         return;
       }
     }
+    if (transfer) {
+      final value = BigInt.tryParse(amount.text.trim());
+      if (source == null ||
+          destination == null ||
+          account == destination ||
+          value == null ||
+          value <= BigInt.zero) {
+        setState(
+          () => errors = {
+            if (source == null) 'account_id': 'Choose a source account.',
+            if (destination == null || account == destination)
+              'destination_account_id': 'Choose a different destination.',
+            if (value == null || value <= BigInt.zero)
+              'amount': 'Enter a positive whole-yen amount.',
+          },
+        );
+        return;
+      }
+      if (widget.transaction == null && value > BigInt.parse(source!.balance)) {
+        setState(
+          () => errors = {'amount': 'Insufficient funds in ${source!.name}.'},
+        );
+        return;
+      }
+    }
     final onSaved = widget.onSaved;
     setState(() {
       saving = true;
@@ -782,6 +830,7 @@ class _EntryFormState extends State<EntryForm> {
       } else {
         final fields = {
           if (!forOthers) 'account_id': account ?? '',
+          if (transfer) 'destination_account_id': destination!,
           'amount': amount.text,
           'date': date.text,
           'description': description.text,
@@ -851,7 +900,7 @@ class _EntryFormState extends State<EntryForm> {
     final addingTransaction = !isAccount && !editing;
     final form = Panel(
       title: editing
-          ? 'Edit transaction'
+          ? (transfer ? 'Edit transfer' : 'Edit transaction')
           : (isAccount ? 'Add account' : 'Add transaction'),
       child: AutofillGroup(
         child: Column(
@@ -863,18 +912,34 @@ class _EntryFormState extends State<EntryForm> {
                 label: 'Transaction type',
                 container: true,
                 child: SegmentedButton<String>(
+                  style: SegmentedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
                   showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: 'income', label: Text('In')),
-                    ButtonSegment(value: 'expense', label: Text('Out')),
-                    ButtonSegment(value: 'for_others', label: Text('Others')),
+                  segments: [
+                    const ButtonSegment(value: 'income', label: Text('In')),
+                    const ButtonSegment(value: 'expense', label: Text('Out')),
+                    const ButtonSegment(
+                      value: 'for_others',
+                      label: Text('Others'),
+                    ),
+                    ButtonSegment(
+                      value: 'transfer',
+                      enabled: widget.data.accounts.length >= 2,
+                      label: const Text('Transfer'),
+                    ),
                   ],
                   selected: {kind},
                   onSelectionChanged: saving
                       ? null
-                      : (selection) => setState(() => kind = selection.single),
+                      : (selection) => setState(() {
+                          kind = selection.single;
+                          errors = {};
+                        }),
                 ),
               ),
+            if (addingTransaction && widget.data.accounts.length < 2)
+              const Text('Add a second account to enable transfers.'),
             if (isAccount)
               TextField(
                 controller: name,
@@ -897,15 +962,46 @@ class _EntryFormState extends State<EntryForm> {
                 ],
                 onChanged: saving
                     ? null
-                    : (value) => setState(() => account = value),
+                    : (value) => setState(() {
+                        account = value;
+                        if (destination == value) destination = null;
+                        errors = {};
+                      }),
                 decoration: InputDecoration(
-                  labelText: 'Account',
+                  labelText: transfer ? 'From account' : 'Account',
+                  helperText: transfer && source != null
+                      ? 'Available: ${yen(source!.balance)}'
+                      : null,
                   errorText: errors['account_id'],
                 ),
               )
             else
               const Text(
                 'Recorded in Transactions without changing your balance.',
+              ),
+            if (transfer)
+              DropdownButtonFormField<String>(
+                key: ValueKey(account),
+                initialValue: destination,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'To account',
+                  errorText: errors['destination_account_id'],
+                ),
+                items: [
+                  for (final choice in widget.data.accounts)
+                    if (choice.id != account)
+                      DropdownMenuItem(
+                        value: choice.id,
+                        child: Text(
+                          choice.name,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                ],
+                onChanged: saving
+                    ? null
+                    : (id) => setState(() => destination = id),
               ),
             TextField(
               controller: amount,

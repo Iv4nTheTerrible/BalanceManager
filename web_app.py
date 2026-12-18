@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 import recurrence
 from database import (
+    InsufficientFunds,
     WEB_DATABASE_PATH,
     cancel_upcoming_item,
     confirm_upcoming_item,
@@ -20,7 +21,6 @@ from database import (
     delete_transaction_by_id,
     get_account_by_id,
     get_period_report,
-    get_recent_transactions,
     get_total_balance,
     get_transaction_by_id,
     get_transactions,
@@ -45,6 +45,7 @@ TransactionId = Annotated[int, PathParam(ge=1, le=MAX_SQLITE_INTEGER)]
 
 
 class TransactionFields(BaseModel):
+    destination_account_id: str | None = None
     account_id: str | None = None
     amount: str = ""
     date: str = ""
@@ -52,7 +53,7 @@ class TransactionFields(BaseModel):
 
 
 class NewTransactionFields(TransactionFields):
-    kind: Literal["income", "expense", "for_others"]
+    kind: Literal["income", "expense", "for_others", "transfer"]
 
 
 class AccountFields(BaseModel):
@@ -127,15 +128,25 @@ def save_transaction(connection, fields, transaction_id=None, *, kind="expense")
             errors["account_id"] = "A payment for others does not use an account."
     elif account_id is None or get_account_by_id(connection, account_id) is None:
         errors["account_id"] = "Choose an existing account."
+    destination = positive_integer(fields.destination_account_id or "")
+    if kind == "transfer":
+        if destination is None or get_account_by_id(connection, destination) is None:
+            errors["destination_account_id"] = "Choose a destination account."
+        elif destination == account_id:
+            errors["destination_account_id"] = "Choose a different account."
+    elif fields.destination_account_id:
+        errors["destination_account_id"] = "Only transfers use a destination."
     if errors:
         return errors
 
     try:
-        values = (amount, fields.description.strip(), parsed_date, account_id)
+        values = (amount, fields.description.strip(), parsed_date, account_id, destination)
         if original is None:
             insert_transaction(connection, kind, *values)
         elif not update_transaction(connection, transaction_id, kind, *values):
             raise HTTPException(404, "This transaction is no longer available.")
+    except InsufficientFunds as error:
+        errors["amount"] = str(error)
     except sqlite3.IntegrityError:
         if account_id is not None and get_account_by_id(connection, account_id) is None:
             errors["account_id"] = "Choose an existing account."
@@ -163,12 +174,15 @@ def save_account(connection, fields):
 
 
 def transaction_json(transaction):
-    transaction_id, kind, amount, description, date_text, account_id, account_name, uuid = transaction
+    (transaction_id, kind, amount, description, date_text, account_id, account_name, uuid,
+     destination_id, destination_name, movement) = transaction
     return {
         "id": str(transaction_id), "uuid": uuid, "kind": kind, "amount": str(amount),
         "description": description, "date": date_text,
         "account_id": str(account_id) if account_id is not None else None,
         "account_name": account_name,
+        "destination_account_id": str(destination_id) if destination_id is not None else None,
+        "destination_account_name": destination_name, "movement": movement,
     }
 
 
@@ -202,8 +216,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
     def dashboard_data(history: bool = False, deleted: bool = False):
         with closing(connect_web_database(database_path)) as connection:
             connection.execute("BEGIN")
-            rows = (get_transactions(connection, deleted=deleted, include_uuid=True) if history
-                    else get_recent_transactions(connection, include_uuid=True))
+            rows = get_transactions(connection, limit=-1 if history else 10, deleted=history and deleted, movements=True)
             payload = {
                 "balance": str(get_total_balance(connection)),
                 "today": ledger_today(),
@@ -399,6 +412,8 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         try:
             with closing(connect_web_database(database_path)) as connection:
                 changed = operation(connection, transaction_id)
+        except InsufficientFunds as error:
+            raise HTTPException(409, str(error)) from error
         except sqlite3.IntegrityError as error:
             raise HTTPException(409, "This change would put an account balance outside the supported range.") from error
         if not changed:
@@ -429,7 +444,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         connection.execute("BEGIN")
         balance = get_total_balance(connection)
         accounts = get_web_accounts(connection)
-        transactions = get_recent_transactions(connection)
+        transactions = get_transactions(connection, limit=10, movements=True)
         return templates.TemplateResponse(
             request=request,
             name="balance.html",

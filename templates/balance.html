@@ -56,11 +56,11 @@
                         <tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col">Account</th><th scope="col">Amount</th></tr>
                     </thead>
                     <tbody>
-                    {% for id, kind, amount, description, date, account_id, account_name in transactions %}
+                    {% for id, kind, amount, description, date, account_id, account_name, uuid, destination_id, destination, movement in transactions %}
                         <tr>
                             <td>{{ date }}</td>
                             <td>{{ description or '—' }}</td>
-                            <td>{{ 'Others' if kind == 'for_others' else account_name }}</td>
+                            <td>{% if movement %}{{ movement }} &middot; {{ account_name }} &rarr; {{ destination }}{% else %}{{ 'Others' if kind == 'for_others' else account_name }}{% endif %}</td>
                             <td class="transaction-amount">{{ '−' if kind == 'expense' else '+' if kind == 'income' else '' }}¥{{ '{:,}'.format(amount) }}</td>
                         </tr>
                     {% endfor %}

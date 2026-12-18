@@ -26,6 +26,53 @@ class WebDatabaseTests(unittest.TestCase):
             self.connection, "expense", amount, "Lunch", "2026/12/11 12:00", account
         )
 
+    def test_transfer_second_balance_failure_rolls_back_everything(self):
+        db = self.connection
+        database.insert_account(db, "Bank", 0)
+        bank = database.get_web_accounts(db)[1][0]
+        db.execute("""CREATE TRIGGER reject_bank BEFORE UPDATE OF balance ON accounts
+                      WHEN NEW.name='Bank' BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "test failure"):
+            database.insert_transaction(db, "transfer", 3000, "", database.ledger_today(), self.cash, bank)
+        self.assertEqual(database.get_transactions(db), [])
+        self.assertEqual([a[2] for a in database.get_web_accounts(db)], [5000, 0])
+
+    def test_v7_transfer_migration_keeps_ids_trash_schedules_and_openings(self):
+        db = self.connection
+        self.add_expense(self.cash)
+        database.delete_transaction_by_id(db, self.add_expense(self.cash))
+        recurrence.change(db, "2026-12-18", "create", values=(
+            "expense", "2026-12-18", 100, "Recurring", self.cash, "week", 1, None, None,
+        ))
+        accounts = database.get_web_accounts(db, include_uuid=True)
+        items = database.get_upcoming_items(db)
+        rows = [database.get_transactions(db, deleted=d, include_uuid=True) for d in (False, True)]
+        with db:
+            db.execute("DROP INDEX single_cash")
+            db.execute("ALTER TABLE accounts DROP COLUMN is_cash")
+            db.execute("""CREATE TABLE old_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT,
+                        amount INTEGER, description TEXT, date TEXT, account_id INTEGER,
+                        deleted_at TEXT, uuid TEXT NOT NULL)""")
+            db.execute("""INSERT INTO old_tx SELECT id,type,amount,description,date,account_id,
+                        deleted_at,uuid FROM transactions""")
+            db.execute("DROP TABLE transactions")
+            db.execute("ALTER TABLE old_tx RENAME TO transactions")
+            db.execute("UPDATE sqlite_sequence SET seq=99 WHERE name='transactions'")
+            db.execute("PRAGMA user_version=7")
+        with closing(database.connect_web_database(self.path)) as upgraded:
+            self.assertEqual(database.get_web_accounts(upgraded, include_uuid=True), accounts)
+            self.assertEqual(database.get_upcoming_items(upgraded), items)
+            for deleted, expected in zip((False, True), rows):
+                self.assertEqual(database.get_transactions(upgraded, deleted=deleted, include_uuid=True), expected)
+            upgraded.execute("UPDATE accounts SET name='Pocket' WHERE id=?", (self.cash,))
+            database.insert_account(upgraded, "Bank", 0)
+            bank = database.get_web_accounts(upgraded)[1][0]
+            tid = database.insert_transaction(upgraded, "transfer", 4000, "", "2026-12-18", self.cash, bank)
+            self.assertEqual(tid, 100)
+            self.assertEqual(database.get_transactions(upgraded, movements=True)[0][-1], "Deposit")
+            self.assertEqual(database.get_account_by_id(upgraded, self.cash)[2], 0)
+            self.assertEqual(upgraded.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_expense_balances_and_setup_retry(self):
         cash_id = self.add_expense(self.cash)
         self.assertEqual(database.get_total_balance(self.connection), 4000)

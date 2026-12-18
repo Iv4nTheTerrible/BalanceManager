@@ -194,6 +194,9 @@ class WebPageTests(unittest.TestCase):
         updated = self.client.get("/api/dashboard").json()["accounts"][1]
         self.assertEqual([updated[k] for k in edit], list(edit.values()))
         self.assertEqual(updated["uuid"], rows[1]["uuid"])
+        self.assertEqual(self.client.post(accounts + cash + "/status", json={
+            "active": False, "expected_balance": "5000", "expected_total": "15000",
+        }).status_code, 409)
 
     @patch("database.ledger_today", return_value="2026-12-18")
     @patch("web_app.ledger_today", return_value="2026-12-18")
@@ -220,6 +223,38 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/dashboard").json()["balance"],"4700")
         self.assertEqual(self.client.post("/api/transactions",json=out | {"acknowledge":True}).status_code,204)
         self.assertEqual(self.client.get("/api/dashboard").json()["balance"],"4200")
+
+    def test_deactivation_locks_transfers_and_clears_pending_defaults(self):
+        cash, bank, wallet = self.transfer_accounts()
+        fields = {"kind":"transfer","account_id":cash,"destination_account_id":bank,
+                  "amount":"500","date":database.ledger_today()}
+        for _ in range(2):
+            self.assertEqual(self.client.post("/api/transactions",json=fields).status_code,204)
+        a,b = ["/api/transactions/"+r["id"] for r in self.client.get("/api/dashboard").json()["transactions"]]
+        self.client.delete(b)
+        upcoming = {"kind":"expense","account_id":bank,"due_date":database.ledger_today(),"frequency":"week"}
+        self.client.post("/api/upcoming",json=upcoming)
+        path = f"/api/accounts/{bank}/status"
+        values = {"active":False,"expected_balance":"10500","expected_total":"15000"}
+        self.assertEqual(self.client.post(path,json=values).status_code,204)
+        data=self.client.get("/api/dashboard?history=true&include_trash=true").json()
+        self.assertEqual(data["balance"],"4500")
+        self.assertEqual(len(data["transactions"]),2)
+        self.assertTrue(all(t["locked"] for t in data["transactions"]))
+        self.assertEqual(self.client.delete(a).status_code,409)
+        self.assertEqual(self.client.put(a,json=fields | {"destination_account_id":wallet}).status_code,409)
+        self.assertEqual(self.client.post(b+"/restore").status_code,409)
+        self.assertEqual(self.client.delete(b+"/permanent").status_code,409)
+        with closing(database.connect_web_database(self.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM purged_transactions").fetchone()[0], 0)
+        self.assertEqual(self.client.post("/api/transactions",json=fields).status_code,422)
+        data=self.client.get("/api/upcoming").json()
+        self.assertTrue(data["items"])
+        self.assertTrue(all(i["account_id"] is None for i in data["items"]+data["schedules"]))
+        self.assertNotIn(bank,[r["id"] for r in data["accounts"]])
+        self.assertEqual(self.client.post(path,json=values | {"active":True,"expected_total":"4500"}).status_code,204)
+        self.assertEqual(self.client.post(b+"/restore").status_code,204)
+        self.assertIsNone(self.client.get("/api/upcoming").json()["schedules"][0]["account_id"])
 
     def test_empty_dashboard_and_default_date(self):
         response = self.client.get("/")

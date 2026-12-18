@@ -98,6 +98,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
   LedgerView view = Uri.base.fragment == 'accounts'
       ? LedgerView.accounts
       : LedgerView.dashboard;
+  bool inactive = false;
   TransactionSearch search = TransactionSearch();
 
   void historyFor(Account account) {
@@ -419,6 +420,8 @@ class _LedgerScreenState extends State<LedgerScreen> {
                                   data: data,
                                   api: api,
                                   history: historyFor,
+                                  inactive: inactive,
+                                  onTab: (v) => setState(() => inactive = v),
                                   reload: reload,
                                 )
                               else

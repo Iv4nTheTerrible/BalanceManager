@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 import recurrence
 from database import (
-    InsufficientFunds, account_details, record_adjustment,
+    InsufficientFunds, account_details, record_adjustment, set_account_active,
     WEB_DATABASE_PATH,
     cancel_upcoming_item,
     confirm_upcoming_item,
@@ -73,6 +73,12 @@ class AdjustmentFields(BaseModel, extra="forbid"):
     expected_balance: str
     actual_balance: str
     reason: str
+
+
+class StatusFields(BaseModel, extra="forbid"):
+    active: bool
+    expected_balance: str
+    expected_total: str
 
 
 class UpcomingFields(BaseModel):
@@ -513,6 +519,15 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         with closing(connect_web_database(database_path)) as db:
             try:
                 record_adjustment(db, account_id, expected, actual, fields.reason)
+            except (ValueError, sqlite3.IntegrityError) as error:
+                raise HTTPException(409, str(error)) from error
+
+    @app.post("/api/accounts/{account_id}/status", status_code=204)
+    def change_status(account_id: TransactionId, fields: StatusFields):
+        with closing(connect_web_database(database_path)) as db:
+            try:
+                set_account_active(db, account_id, fields.active, whole_yen(fields.expected_balance),
+                                   int(fields.expected_total))
             except (ValueError, sqlite3.IntegrityError) as error:
                 raise HTTPException(409, str(error)) from error
 

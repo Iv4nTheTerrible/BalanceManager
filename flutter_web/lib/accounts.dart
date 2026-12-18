@@ -16,11 +16,15 @@ class AccountsView extends StatefulWidget {
     required this.api,
     required this.reload,
     required this.history,
+    required this.inactive,
+    required this.onTab,
   });
   final Ledger data;
   final LedgerApi api;
   final VoidCallback reload;
   final ValueChanged<Account> history;
+  final bool inactive;
+  final ValueChanged<bool> onTab;
   @override
   State<AccountsView> createState() => _AccountsViewState();
 }
@@ -57,7 +61,9 @@ class _AccountsViewState extends State<AccountsView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final accounts = widget.data.accounts;
+    final accounts = widget.data.allAccounts.where(
+      (a) => a.active != widget.inactive,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -66,6 +72,23 @@ class _AccountsViewState extends State<AccountsView> {
           spacing: 10,
           runSpacing: 12,
           children: [
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  label: Text('Active (${widget.data.accounts.length})'),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text(
+                    'Inactive (${widget.data.allAccounts.length - widget.data.accounts.length})',
+                  ),
+                ),
+              ],
+              selected: {widget.inactive},
+              onSelectionChanged: (v) => widget.onTab(v.single),
+            ),
             FilledButton.icon(
               onPressed: () => open('Add account'),
               icon: const Icon(Icons.add),
@@ -74,6 +97,7 @@ class _AccountsViewState extends State<AccountsView> {
           ],
         ),
         const SizedBox(height: 18),
+        if (accounts.isEmpty) const Text('No inactive accounts.'),
         for (final a in accounts)
           Card.outlined(
             margin: const EdgeInsets.only(bottom: 10),
@@ -116,6 +140,8 @@ class _AccountsViewState extends State<AccountsView> {
                       for (final action in [
                         if (a.active) ...['Edit account', 'Adjust balance'],
                         'History',
+                        if (a.category != 'cash')
+                          a.active ? 'Deactivate' : 'Reactivate',
                       ])
                         PopupMenuItem(value: action, child: Text(action)),
                     ],
@@ -150,6 +176,7 @@ class _AccountDialogState extends State<AccountDialog> {
   String get action => widget.action;
   bool get review => action == 'Classify accounts';
   bool get adjust => action == 'Adjust balance';
+  bool get status => action == 'Deactivate' || action == 'Reactivate';
   late String name = account?.name ?? '';
   late String description = account?.description ?? '';
   late String category = account?.category ?? 'bank';
@@ -172,6 +199,12 @@ class _AccountDialogState extends State<AccountDialog> {
     try {
       if (review) {
         await widget.api.save('accounts/classify', skip ? {} : choices);
+      } else if (status) {
+        await widget.api.save('accounts/${a!.id}/status', {
+          'expected_balance': a.balance,
+          'expected_total': widget.data.balance,
+          'active': '${!a.active}',
+        });
       } else if (adjust) {
         if (reason.trim().isEmpty || delta == null || delta == BigInt.zero) {
           throw const SaveError({
@@ -228,11 +261,15 @@ class _AccountDialogState extends State<AccountDialog> {
   @override
   Widget build(BuildContext context) {
     final a = account;
+    final total = BigInt.parse(widget.data.balance);
+    final change = a == null
+        ? BigInt.zero
+        : BigInt.parse(a.balance) * (a.active ? -BigInt.one : BigInt.one);
     return PopScope(
       canPop: !saving && !review,
       child: AlertDialog(
         scrollable: true,
-        title: Text(action),
+        title: Text(status ? '$action ${a!.name}?' : action),
         content: SizedBox(
           width: 400,
           child: Column(
@@ -251,6 +288,23 @@ class _AccountDialogState extends State<AccountDialog> {
                     item.name,
                     choices[item.id],
                     (v) => choices[item.id] = v,
+                  ),
+              ] else if (status) ...[
+                Text('Account balance   ${yen(a!.balance)}'),
+                Text(
+                  'Total balance   ${yen(widget.data.balance)} → ${yen((total + change).toString())}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                if (a.active) ...[
+                  Text(
+                    'Pending items: ${a.pending}   ·   Recurring schedules: ${a.schedules}',
+                  ),
+                  const Text(
+                    'This takes effect immediately. Linked transactions become read-only. Pending items and schedules keep their dates but lose this account assignment.',
+                  ),
+                ] else
+                  const Text(
+                    'This account will count toward your balance immediately. Upcoming assignments stay cleared.',
                   ),
               ] else if (adjust) ...[
                 Text('${a!.name} · Current balance ${yen(a.balance)}'),
@@ -337,7 +391,13 @@ class _AccountDialogState extends State<AccountDialog> {
           ),
           FilledButton(
             onPressed: saving ? null : () => save(),
-            child: Text(adjust ? 'Confirm adjustment' : 'Save changes'),
+            child: Text(
+              status
+                  ? action
+                  : adjust
+                  ? 'Confirm adjustment'
+                  : 'Save changes',
+            ),
           ),
         ],
       ),

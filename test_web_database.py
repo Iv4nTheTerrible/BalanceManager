@@ -4,6 +4,7 @@ from datetime import date
 import recurrence
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -73,6 +74,46 @@ class WebDatabaseTests(unittest.TestCase):
             self.assertEqual(database.get_transactions(upgraded, movements=True)[0][-1], "Deposit")
             self.assertEqual(database.get_account_by_id(upgraded, self.cash)[2], 0)
             self.assertEqual(upgraded.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    @patch("database.ledger_today", return_value="2025-11-01")
+    def test_historical_status_reports_and_later_corrections(self, clock):
+        db = self.connection
+        db.execute("UPDATE accounts SET opening_date='2025-11-01'")
+        database.insert_account(db, "Bank", 20000)
+        bank = database.get_web_accounts(db)[1][0]
+        transfer = database.insert_transaction(db, "transfer", 1000, "", "2025-11-20", bank, self.cash)
+        clock.return_value = "2025-12-31"
+        database.set_account_active(db, bank, False, 19000, 25000)
+        clock.return_value = "2026-02-01"
+        database.set_account_active(db, bank, True, 19000, 6000)
+        self.assertEqual(database.get_period_report(db, 2025, 11)["closing_balance"], 25000)
+        annual = database.get_period_report(db, 2025)
+        self.assertEqual(annual["totals"]["status_change"], -19000)
+        self.assertEqual(annual["closing_balance"], 6000)
+        january = database.get_period_report(db, 2026, 1)
+        self.assertEqual((january["opening_balance"], january["closing_balance"]), (6000, 6000))
+        self.assertEqual(database.get_period_report(db, 2026)["totals"]["status_change"], 19000)
+        database.update_transaction(db, transfer, "transfer", 1500, "", "2025-11-20", bank, self.cash)
+        self.assertEqual(database.get_period_report(db, 2025)["closing_balance"], 6500)
+        self.assertEqual(database.get_period_report(db, 2026)["closing_balance"], 25000)
+
+    def test_negative_balance_same_day_status_and_rollback(self):
+        db = self.connection
+        database.insert_account(db, "Bank", -200)
+        bank = database.get_web_accounts(db)[1][0]
+        database.save_upcoming_item(db, ("income", database.ledger_today(), None, "Refund", bank))
+        db.execute("""CREATE TRIGGER reject_clear BEFORE UPDATE OF account_id ON upcoming_items
+                      BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            database.set_account_active(db, bank, False, -200, 4800)
+        self.assertEqual(database.get_total_balance(db), 4800)
+        self.assertEqual(db.execute("SELECT count(*) FROM account_status_events").fetchone()[0], 0)
+        db.execute("DROP TRIGGER reject_clear")
+        database.set_account_active(db, bank, False, -200, 4800)
+        self.assertEqual(database.get_period_report(db)["closing_balance"], 5000)
+        database.set_account_active(db, bank, True, -200, 5000)
+        self.assertEqual(database.get_period_report(db)["closing_balance"], 4800)
+        self.assertEqual(database.get_period_report(db)["totals"]["status_change"], 0)
 
     def test_expense_balances_and_setup_retry(self):
         cash_id = self.add_expense(self.cash)

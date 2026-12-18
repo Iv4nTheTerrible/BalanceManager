@@ -193,7 +193,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
                   subtitle: Text(
                     'In ${yen(row.totals.inflow)}  ·  Out ${yen(row.totals.outflow)}'
-                    '\nAdjustments ${yen(row.totals.adjustments)}',
+                    '\nAdjustments ${yen(row.totals.adjustments)}'
+                    '\nStatus changes ${yen(row.totals.statusChange)}',
                   ),
                   trailing: Text(
                     yen(row.totals.net),
@@ -229,6 +230,7 @@ class SummaryFigures extends StatelessWidget {
         'Out': data.totals.outflow,
         'New account balances': data.totals.opened,
         'Adjustments': data.totals.adjustments,
+        'Account status changes': data.totals.statusChange,
       };
       return Wrap(
         spacing: gap,

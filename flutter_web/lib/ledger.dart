@@ -110,12 +110,13 @@ class ReportTotals {
     : inflow = data['inflow'] as String,
       outflow = data['outflow'] as String,
       adjustments = data['adjustments'] as String,
+      statusChange = data['status_change'] as String,
       opened = data['opened'] as String,
       net = data['net'] as String;
 
   final String inflow;
   final String outflow;
-  final String opened, adjustments;
+  final String opened, adjustments, statusChange;
   final String net;
 }
 

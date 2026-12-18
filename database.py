@@ -591,6 +591,23 @@ def account_details(db):
     ]
 
 
+def set_account_active(db, account_id, active, expected_balance, expected_total):
+    with _transaction_edit(db):
+        row = db.execute("SELECT active, balance, is_cash FROM accounts WHERE id=? AND kind='personal'",
+                         (account_id,)).fetchone()
+        if not row or row[2] or row[0] == active:
+            raise ValueError("This account cannot change status.")
+        if row[1] != expected_balance or get_total_balance(db) != expected_total:
+            raise ValueError("Balances changed. Refresh Accounts and review the totals again.")
+        db.execute("UPDATE accounts SET active=? WHERE id=?", (active, account_id))
+        db.execute("""INSERT INTO account_status_events(uuid, account_id, date, active, balance)
+                      VALUES (?,?,?,?,?)""", (str(uuid4()), account_id, ledger_today(), active, row[1]))
+        if not active:
+            db.execute("UPDATE upcoming_items SET account_id=NULL WHERE status='pending' AND account_id=?",
+                       (account_id,))
+            db.execute("UPDATE recurring_schedules SET account_id=NULL WHERE account_id=?", (account_id,))
+
+
 def record_adjustment(db, account_id, expected, actual, reason):
     with _transaction_edit(db):
         row = db.execute("SELECT balance FROM accounts WHERE id=? AND active=1 AND kind='personal'",

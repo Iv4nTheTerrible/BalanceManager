@@ -109,8 +109,14 @@ The default order is newest transaction date first.
 **Adjust balance** records the difference between the current and actual balance
 with a required reason and today's date in Japan. Corrections require a new
 adjustment. Backdated entries may overlap a later adjustment. Review the warning
-before choosing **Save anyway**. Reports show adjustments
-separately from income, spending and net cash flow.
+before choosing **Save anyway**. Reports show adjustments and account status
+changes separately from income, spending and net cash flow.
+
+**Deactivate** excludes the account from the total immediately and clears its
+assignments on pending items and recurring schedules. Existing transactions
+remain searchable and read-only, including Trash and both sides of transfers.
+Reactivation includes the balance again and leaves cleared assignments empty.
+Reports use the account status on each date, preserving earlier periods.
 
 Use **Transactions** to edit or delete unlocked entries. Deleted entries move to
 **Trash** and their effect on the balance is reversed. Restoring an entry

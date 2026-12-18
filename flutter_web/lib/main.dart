@@ -77,13 +77,14 @@ class LedgerScreen extends StatefulWidget {
 }
 
 enum LedgerView {
-  dashboard('Dashboard'),
-  transactions('Transactions'),
-  accounts('Accounts'),
-  upcoming('Upcoming'),
-  reports('Reports');
+  dashboard('Dashboard', Icons.dashboard_outlined),
+  transactions('Transactions', Icons.receipt_long_outlined),
+  accounts('Accounts', Icons.account_balance_wallet_outlined),
+  upcoming('Upcoming', Icons.event_repeat),
+  reports('Reports', Icons.bar_chart);
 
-  const LedgerView(this.label);
+  const LedgerView(this.label, this.icon);
+  final IconData icon;
   final String label;
 }
 
@@ -254,37 +255,39 @@ class _LedgerScreenState extends State<LedgerScreen> {
                 padding: const EdgeInsets.symmetric(vertical: 10),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final narrow = constraints.maxWidth < 680;
                     final theme = Theme.of(context);
                     final dark = theme.brightness == Brightness.dark;
-                    final title = Text(
-                      'BalanceManager',
-                      style: theme.textTheme.titleLarge,
-                    );
-                    final navigation = Wrap(
-                      children: [
+                    final navigation = PopupMenuButton<LedgerView>(
+                      tooltip: 'Navigation menu',
+                      icon: const Icon(Icons.menu),
+                      position: PopupMenuPosition.under,
+                      onSelected: (destination) {
+                        if (destination == view) return;
+                        setState(() {
+                          view = destination;
+                          if (view != LedgerView.reports &&
+                              view != LedgerView.upcoming) {
+                            loadLedger();
+                          }
+                        });
+                      },
+                      itemBuilder: (context) => [
                         for (final destination in LedgerView.values)
-                          Semantics(
-                            selected: destination == view,
-                            child: TextButton(
-                              style: TextButton.styleFrom(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: narrow ? 7 : 10,
+                          PopupMenuItem(
+                            value: destination,
+                            child: Semantics(
+                              selected: destination == view,
+                              child: ListTile(
+                                dense: true,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
-                                backgroundColor: destination == view
-                                    ? theme.colorScheme.secondaryContainer
-                                    : null,
+                                selected: destination == view,
+                                selectedTileColor:
+                                    theme.colorScheme.secondaryContainer,
+                                leading: Icon(destination.icon),
+                                title: Text(destination.label),
                               ),
-                              onPressed: () {
-                                if (destination == view) return;
-                                setState(() {
-                                  view = destination;
-                                  if (view != LedgerView.reports &&
-                                      view != LedgerView.upcoming)
-                                    loadLedger();
-                                });
-                              },
-                              child: Text(destination.label),
                             ),
                           ),
                       ],
@@ -300,16 +303,25 @@ class _LedgerScreenState extends State<LedgerScreen> {
                       ),
                       onPressed: widget.onToggleTheme,
                     );
-                    if (!narrow) {
-                      return Row(
-                        children: [title, const Spacer(), navigation, toggle],
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    return Row(
                       children: [
-                        Row(children: [title, const Spacer(), toggle]),
                         navigation,
+                        const SizedBox(width: 8),
+                        if (constraints.maxWidth >= 480) ...[
+                          Text(
+                            'BalanceManager',
+                            style: theme.textTheme.titleLarge,
+                          ),
+                          const SizedBox(width: 24),
+                        ],
+                        Expanded(
+                          child: Text(
+                            view.label,
+                            style: theme.textTheme.titleMedium,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        toggle,
                       ],
                     );
                   },
@@ -474,18 +486,18 @@ class Panels extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      if (constraints.maxWidth < 760) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [first, const SizedBox(height: 20), second],
-        );
-      }
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      // Keep the form mounted when crossing the mobile breakpoint.
+      final stacked = constraints.maxWidth < 760;
+      return Flex(
+        direction: stacked ? Axis.vertical : Axis.horizontal,
+        crossAxisAlignment: stacked
+            ? CrossAxisAlignment.stretch
+            : CrossAxisAlignment.start,
+        mainAxisSize: stacked ? MainAxisSize.min : MainAxisSize.max,
         children: [
-          Expanded(flex: accountMode ? 5 : 3, child: first),
-          const SizedBox(width: 20),
-          Expanded(flex: accountMode ? 3 : 5, child: second),
+          Expanded(flex: stacked ? 0 : (accountMode ? 5 : 3), child: first),
+          const SizedBox(width: 20, height: 20),
+          Expanded(flex: stacked ? 0 : (accountMode ? 3 : 5), child: second),
         ],
       );
     },

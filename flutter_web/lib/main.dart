@@ -8,6 +8,7 @@ import 'reports.dart';
 import 'upcoming.dart';
 
 import 'appearance.dart';
+import 'settings.dart';
 import 'balance_banner.dart';
 
 void main() {
@@ -23,39 +24,59 @@ class BalanceManager extends StatefulWidget {
 }
 
 class _BalanceManagerState extends State<BalanceManager> {
-  static const themeKey = 'balancemanager.theme';
-  late bool dark = readTheme();
-
-  bool readTheme() {
+  String? read(String key) {
     try {
-      return web.window.localStorage.getItem(themeKey) != 'light';
+      return web.window.localStorage.getItem('balancemanager.$key');
     } catch (_) {
-      return true;
+      return null;
     }
   }
 
-  void toggleTheme() {
-    setState(() => dark = !dark);
+  late bool dark = read('theme') != 'light';
+  late Scene scene = Scene.values.asNameMap()[read('scene')] ?? Scene.fuji;
+  late Color plain = Color(
+    int.tryParse(read('plain') ?? '') ?? Scene.plain.rgb,
+  ).withAlpha(255);
+  void update(String key, String value, VoidCallback change) {
+    setState(change);
     try {
-      web.window.localStorage.setItem(themeKey, dark ? 'dark' : 'light');
+      web.window.localStorage.setItem('balancemanager.$key', value);
     } catch (_) {
-      // The theme still works within the current browser session.
+      // Keep preferences for this session when browser storage is blocked.
     }
   }
 
+  void toggleTheme() =>
+      update('theme', dark ? 'light' : 'dark', () => dark = !dark);
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'BalanceManager',
     debugShowCheckedModeBanner: false,
-    theme: ledgerTheme(Brightness.light),
-    darkTheme: ledgerTheme(Brightness.dark),
+    theme: ledgerTheme(Brightness.light, scene, plain),
+    darkTheme: ledgerTheme(Brightness.dark, scene, plain),
     themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-    home: LedgerScreen(onToggleTheme: toggleTheme),
+    home: LedgerScreen(
+      onToggleTheme: toggleTheme,
+      settings: AppearanceSettings(
+        scene: scene,
+        plain: plain,
+        dark: dark,
+        toggle: toggleTheme,
+        onScene: (v) => update('scene', v.name, () => scene = v),
+        onColor: (v) =>
+            update('plain', v.toARGB32().toString(), () => plain = v),
+      ),
+    ),
   );
 }
 
 class LedgerScreen extends StatefulWidget {
-  const LedgerScreen({super.key, required this.onToggleTheme});
+  const LedgerScreen({
+    super.key,
+    required this.onToggleTheme,
+    required this.settings,
+  });
+  final AppearanceSettings settings;
 
   final VoidCallback onToggleTheme;
 
@@ -68,7 +89,8 @@ enum LedgerView {
   transactions('Transactions', Icons.receipt_long_outlined),
   accounts('Accounts', Icons.account_balance_wallet_outlined),
   upcoming('Upcoming', Icons.event_repeat),
-  reports('Reports', Icons.bar_chart);
+  reports('Reports', Icons.bar_chart),
+  settings('Settings', Icons.settings_outlined);
 
   const LedgerView(this.label, this.icon);
   final IconData icon;
@@ -90,7 +112,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
     if (destination == view) return;
     setState(() {
       view = destination;
-      if (view != LedgerView.reports && view != LedgerView.upcoming) {
+      if (view != LedgerView.reports &&
+          view != LedgerView.upcoming &&
+          view != LedgerView.settings) {
         loadLedger();
       }
     });
@@ -118,7 +142,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
     if (mounted) {
       setState(() {
         ledgerRevision++;
-        if (view != LedgerView.reports && view != LedgerView.upcoming)
+        if (view != LedgerView.reports &&
+            view != LedgerView.upcoming &&
+            view != LedgerView.settings)
           loadLedger();
       });
     }
@@ -337,6 +363,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
               index: switch (view) {
                 LedgerView.reports => 1,
                 LedgerView.upcoming => 2,
+                LedgerView.settings => 3,
                 _ => 0,
               },
               sizing: StackFit.expand,
@@ -397,6 +424,8 @@ class _LedgerScreenState extends State<LedgerScreen> {
                             children: [
                               if (view == LedgerView.dashboard) ...[
                                 BalancePanel(
+                                  scene: widget.settings.scene,
+                                  plain: widget.settings.plain,
                                   balance: data.balance,
                                   count: data.accounts.length,
                                   onAccounts: () {
@@ -450,6 +479,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
                     onConfirmed: reload,
                   ),
                 ),
+                Frame(child: SizedBox.expand(child: widget.settings)),
               ],
             ),
           ),

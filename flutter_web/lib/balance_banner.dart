@@ -1,27 +1,39 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'ledger.dart';
+import 'appearance.dart';
+import 'landscapes.dart';
 
 class BalancePanel extends StatelessWidget {
   const BalancePanel({
     super.key,
+    required this.scene,
+    required this.plain,
     required this.balance,
     required this.count,
     required this.onAccounts,
   });
+  final Scene scene;
+  final Color plain;
   final String balance;
   final int count;
   final VoidCallback onAccounts;
 
   @override
   Widget build(BuildContext context) {
-    const foreground = Colors.white;
+    final foreground = scene == Scene.plain && plain.computeLuminance() > .179
+        ? Colors.black
+        : Colors.white;
     return SizedBox(
       width: double.infinity,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: CustomPaint(
-          painter: _Fuji(Theme.of(context).brightness == Brightness.dark),
+          painter: bannerPainter(
+            scene,
+            Theme.of(context).brightness == Brightness.dark,
+            plain,
+          ),
           child: LayoutBuilder(
             builder: (context, box) {
               final narrow = box.maxWidth < 550;
@@ -78,6 +90,9 @@ class BalancePanel extends StatelessWidget {
     );
   }
 }
+
+CustomPainter bannerPainter(Scene scene, bool dark, Color plain) =>
+    scene == Scene.fuji ? _Fuji(dark) : Landscape(scene, dark, plain);
 
 // Keep the peak and sun together as the available width changes.
 class _Fuji extends CustomPainter {

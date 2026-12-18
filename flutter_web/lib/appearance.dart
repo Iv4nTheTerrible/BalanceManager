@@ -1,35 +1,89 @@
 import 'package:flutter/material.dart';
 
-ThemeData ledgerTheme(Brightness brightness) {
+enum Scene {
+  fuji('Mount Fuji', 0xff5855d6),
+  forest('Forest', 0xff14865d),
+  beach('Beach', 0xff008ca9),
+  sakura('Sakura', 0xffce4981),
+  aurora('Aurora', 0xff8852db),
+  plain('Plain', 0xff4267dc);
+
+  const Scene(this.label, this.rgb);
+  final String label;
+  final int rgb;
+}
+
+ThemeData ledgerTheme(Brightness brightness, Scene scene, Color plain) {
+  final fuji = scene == Scene.fuji;
+  final seed = scene == Scene.plain ? plain : Color(scene.rgb);
   final generated = ColorScheme.fromSeed(
-    seedColor: const Color(0xff5855d6),
+    seedColor: seed,
     brightness: brightness,
+    dynamicSchemeVariant: fuji
+        ? DynamicSchemeVariant.tonalSpot
+        : HSLColor.fromColor(seed).saturation < .06
+        ? DynamicSchemeVariant.monochrome
+        : DynamicSchemeVariant.fidelity,
   );
+
   final dark = brightness == Brightness.dark;
-  final page = dark ? const Color(0xff101322) : const Color(0xfff2f4fb);
-  final panel = dark ? const Color(0xff1b2034) : Colors.white;
-  final line = dark ? const Color(0xff323950) : const Color(0xffdce1ef);
-  final ink = dark ? const Color(0xfff4f6ff) : const Color(0xff17203c);
-  final muted = dark ? const Color(0xffb0bad3) : const Color(0xff53617c);
-  final accent = dark ? const Color(0xffb3baff) : const Color(0xff494bc4);
-  final scheme = generated.copyWith(
-    primary: accent,
-    onPrimary: dark ? const Color(0xff141946) : Colors.white,
-    surface: panel,
-    onSurface: ink,
-    onSurfaceVariant: muted,
-    surfaceContainerLow: panel,
-    surfaceContainer: panel,
-    surfaceContainerHighest: dark
-        ? const Color(0xff303754)
-        : const Color(0xffe8ecfa),
-    outline: dark ? const Color(0xff58627f) : const Color(0xffa3aec8),
-    outlineVariant: line,
-    secondaryContainer: dark
-        ? const Color(0xff414981)
-        : const Color(0xffdfe3ff),
-    onSecondaryContainer: dark ? Colors.white : const Color(0xff232877),
-  );
+  final page = !fuji
+      ? (Color.alphaBlend(
+          generated.primary.withValues(alpha: dark ? .045 : .06),
+          generated.surface,
+        ))
+      : dark
+      ? const Color(0xff101322)
+      : const Color(0xfff2f4fb);
+  final panel = !fuji
+      ? (dark ? generated.surfaceContainer : Colors.white)
+      : dark
+      ? const Color(0xff1b2034)
+      : Colors.white;
+  final line = !fuji
+      ? generated.outlineVariant
+      : dark
+      ? const Color(0xff323950)
+      : const Color(0xffdce1ef);
+  final ink = !fuji
+      ? generated.onSurface
+      : dark
+      ? const Color(0xfff4f6ff)
+      : const Color(0xff17203c);
+  final muted = !fuji
+      ? generated.onSurfaceVariant
+      : dark
+      ? const Color(0xffb0bad3)
+      : const Color(0xff53617c);
+  final accent = !fuji
+      ? generated.primary
+      : dark
+      ? const Color(0xffb3baff)
+      : const Color(0xff494bc4);
+  final scheme = !fuji
+      ? generated.copyWith(
+          surface: panel,
+          surfaceContainer: panel,
+          surfaceContainerLow: panel,
+        )
+      : generated.copyWith(
+          primary: accent,
+          onPrimary: dark ? const Color(0xff141946) : Colors.white,
+          surface: panel,
+          onSurface: ink,
+          onSurfaceVariant: muted,
+          surfaceContainerLow: panel,
+          surfaceContainer: panel,
+          surfaceContainerHighest: dark
+              ? const Color(0xff303754)
+              : const Color(0xffe8ecfa),
+          outline: dark ? const Color(0xff58627f) : const Color(0xffa3aec8),
+          outlineVariant: line,
+          secondaryContainer: dark
+              ? const Color(0xff414981)
+              : const Color(0xffdfe3ff),
+          onSecondaryContainer: dark ? Colors.white : const Color(0xff232877),
+        );
   final theme = ThemeData(
     colorScheme: scheme,
     fontFamily: 'BalanceManager Roboto',
@@ -92,7 +146,11 @@ ThemeData ledgerTheme(Brightness brightness) {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: dark ? const Color(0xff151a2c) : const Color(0xfff9faff),
+      fillColor: !fuji
+          ? page
+          : dark
+          ? const Color(0xff151a2c)
+          : const Color(0xfff9faff),
       labelStyle: TextStyle(color: muted, fontSize: 15),
       border: outline(scheme.outline),
       enabledBorder: outline(scheme.outline.withValues(alpha: .65)),

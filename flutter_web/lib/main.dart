@@ -1,43 +1,76 @@
 import 'package:flutter/material.dart';
+import 'package:web/web.dart' as web;
 
 import 'ledger.dart';
 import 'reports.dart';
-
 import 'upcoming.dart';
+
 const forest = Color(0xff153d30);
-const paper = Color(0xfff4f6f2);
-const border = Color(0xffdce4dc);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized().ensureSemantics();
   runApp(const BalanceManager());
 }
 
-class BalanceManager extends StatelessWidget {
+class BalanceManager extends StatefulWidget {
   const BalanceManager({super.key});
+
+  @override
+  State<BalanceManager> createState() => _BalanceManagerState();
+}
+
+class _BalanceManagerState extends State<BalanceManager> {
+  static const themeKey = 'balancemanager.theme';
+  late bool dark = readTheme();
+
+  bool readTheme() {
+    try {
+      return web.window.localStorage.getItem(themeKey) != 'light';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  void toggleTheme() {
+    setState(() => dark = !dark);
+    try {
+      web.window.localStorage.setItem(themeKey, dark ? 'dark' : 'light');
+    } catch (_) {
+      // The theme still works within the current browser session.
+    }
+  }
+
+  ThemeData theme(Brightness brightness) {
+    final colors = ColorScheme.fromSeed(
+      seedColor: forest,
+      brightness: brightness,
+    );
+    return ThemeData(
+      fontFamily: 'BalanceManager Roboto',
+      colorScheme: colors,
+      scaffoldBackgroundColor: colors.surface,
+      inputDecorationTheme: const InputDecorationTheme(
+        border: OutlineInputBorder(),
+        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'BalanceManager',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      fontFamily: 'BalanceManager Roboto',
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: forest,
-        surface: Colors.white,
-      ),
-      scaffoldBackgroundColor: paper,
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      ),
-    ),
-    home: const LedgerScreen(),
+    theme: theme(Brightness.light),
+    darkTheme: theme(Brightness.dark),
+    themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+    home: LedgerScreen(onToggleTheme: toggleTheme),
   );
 }
 
 class LedgerScreen extends StatefulWidget {
-  const LedgerScreen({super.key});
+  const LedgerScreen({super.key, required this.onToggleTheme});
+
+  final VoidCallback onToggleTheme;
 
   @override
   State<LedgerScreen> createState() => _LedgerScreenState();
@@ -47,6 +80,7 @@ enum LedgerView {
   dashboard('Dashboard'),
   transactions('Transactions'),
   accounts('Accounts'),
+  upcoming('Upcoming'),
   reports('Reports');
 
   const LedgerView(this.label);
@@ -81,7 +115,6 @@ class _LedgerScreenState extends State<LedgerScreen> {
       });
     }
   }
-  upcoming('Upcoming'),
 
   Future<void> edit(Transaction transaction, Ledger data) async {
     final saved = await showDialog<bool>(
@@ -213,33 +246,31 @@ class _LedgerScreenState extends State<LedgerScreen> {
       child: Column(
         children: [
           ColoredBox(
-            color: Colors.white,
+            color: Theme.of(context).colorScheme.surfaceContainer,
             child: Frame(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  runSpacing: 4,
-                  children: [
-                    Text(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final narrow = constraints.maxWidth < 680;
+                    final theme = Theme.of(context);
+                    final dark = theme.brightness == Brightness.dark;
+                    final title = Text(
                       'BalanceManager',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    Wrap(
+                      style: theme.textTheme.titleLarge,
+                    );
+                    final navigation = Wrap(
                       children: [
                         for (final destination in LedgerView.values)
                           Semantics(
                             selected: destination == view,
                             child: TextButton(
                               style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: narrow ? 7 : 10,
                                 ),
                                 backgroundColor: destination == view
-                                    ? Theme.of(
-                                        context,
-                                      ).colorScheme.secondaryContainer
+                                    ? theme.colorScheme.secondaryContainer
                                     : null,
                               ),
                               onPressed: () {
@@ -255,8 +286,31 @@ class _LedgerScreenState extends State<LedgerScreen> {
                             ),
                           ),
                       ],
-                    ),
-                  ],
+                    );
+                    final toggle = IconButton(
+                      tooltip: dark
+                          ? 'Switch to light mode'
+                          : 'Switch to dark mode',
+                      icon: Icon(
+                        dark
+                            ? Icons.light_mode_outlined
+                            : Icons.dark_mode_outlined,
+                      ),
+                      onPressed: widget.onToggleTheme,
+                    );
+                    if (!narrow) {
+                      return Row(
+                        children: [title, const Spacer(), navigation, toggle],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [title, const Spacer(), toggle]),
+                        navigation,
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
@@ -370,6 +424,13 @@ class _LedgerScreenState extends State<LedgerScreen> {
                     ledgerRevision: ledgerRevision,
                   ),
                 ),
+                Frame(
+                  child: UpcomingScreen(
+                    api: api,
+                    active: view == LedgerView.upcoming,
+                    onConfirmed: reload,
+                  ),
+                ),
               ],
             ),
           ),
@@ -424,13 +485,6 @@ class Panels extends StatelessWidget {
           const SizedBox(width: 20),
           Expanded(flex: accountMode ? 3 : 5, child: second),
         ],
-                Frame(
-                  child: UpcomingScreen(
-                    api: api,
-                    active: view == LedgerView.upcoming,
-                    onConfirmed: reload,
-                  ),
-                ),
       );
     },
   );
@@ -446,18 +500,23 @@ class BalancePanel extends StatelessWidget {
     width: double.infinity,
     padding: const EdgeInsets.all(28),
     decoration: BoxDecoration(
-      color: forest,
+      color: Theme.of(context).colorScheme.primaryContainer,
       borderRadius: BorderRadius.circular(18),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Total balance', style: TextStyle(color: Color(0xffcae0d3))),
+        Text(
+          'Total balance',
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onPrimaryContainer,
+          ),
+        ),
         const SizedBox(height: 6),
         Text(
           yen(balance),
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onPrimaryContainer,
             fontSize: 42,
             fontWeight: FontWeight.w700,
           ),
@@ -478,9 +537,9 @@ class Panel extends StatelessWidget {
     width: double.infinity,
     padding: const EdgeInsets.all(20),
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: border),
+      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -608,7 +667,7 @@ class LedgerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      const Divider(height: 1, color: border),
+      Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant),
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(

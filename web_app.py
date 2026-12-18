@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager, closing
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import FastAPI, Form, HTTPException, Path as PathParam, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -12,6 +13,8 @@ from pydantic import BaseModel
 
 from database import (
     WEB_DATABASE_PATH,
+    cancel_upcoming_item,
+    confirm_upcoming_item,
     connect_web_database,
     delete_transaction_by_id,
     get_account_by_id,
@@ -20,12 +23,15 @@ from database import (
     get_total_balance,
     get_transaction_by_id,
     get_transactions,
+    get_upcoming_items,
     get_web_accounts,
     insert_account,
     insert_transaction,
     ledger_today,
     permanently_delete_transaction,
     restore_transaction_by_id,
+    save_upcoming_item,
+    upcoming_confirmation,
     update_transaction,
 )
 
@@ -51,6 +57,27 @@ class NewTransactionFields(TransactionFields):
 class AccountFields(BaseModel):
     name: str = ""
     balance: str = ""
+
+
+class UpcomingFields(BaseModel):
+    kind: Literal["income", "expense"]
+    due_date: str = ""
+    expected_amount: str | None = None
+    description: str = ""
+    account_id: str | None = None
+
+
+class ConfirmationFields(BaseModel):
+    amount: str = ""
+    actual_date: str | None = None
+    account_id: str = ""
+
+
+def valid_date(value):
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 def whole_yen(text):
@@ -87,10 +114,7 @@ def save_transaction(connection, fields, transaction_id=None, *, kind="expense")
         errors["amount"] = "Enter a positive whole-yen amount."
     parsed_date = fields.date
     if original is None or parsed_date != original[4]:
-        try:
-            if date.fromisoformat(parsed_date).isoformat() != parsed_date:
-                raise ValueError
-        except ValueError:
+        if not valid_date(parsed_date):
             errors["date"] = "Enter a valid date."
     if kind == "for_others":
         if account_text.strip():
@@ -202,6 +226,93 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         for row in report["months"]:
             row["totals"] = {key: str(value) for key, value in row["totals"].items()}
         return JSONResponse(report, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/upcoming")
+    def upcoming_data():
+        with closing(connect_web_database(database_path)) as connection:
+            connection.execute("BEGIN")
+            items = get_upcoming_items(connection)
+            accounts = get_web_accounts(connection)
+        for item in items:
+            for key in ("expected_amount", "actual_amount", "account_id"):
+                if item[key] is not None:
+                    item[key] = str(item[key])
+        return JSONResponse({
+            "today": ledger_today(), "items": items,
+            "accounts": [{"id": str(id), "name": name, "balance": str(balance)}
+                         for id, name, balance, _ in accounts],
+        }, headers={"Cache-Control": "no-store"})
+
+    def save_upcoming_data(fields, item_uuid=None):
+        due_date = fields.due_date.strip()
+        expected_text = (fields.expected_amount or "").strip()
+        account_text = (fields.account_id or "").strip()
+        expected_amount = positive_integer(expected_text)
+        account_id = positive_integer(account_text)
+        errors = {}
+        if not valid_date(due_date):
+            errors["due_date"] = "Enter a valid due date."
+        if expected_text and expected_amount is None:
+            errors["expected_amount"] = "Enter a positive whole-yen amount."
+        with closing(connect_web_database(database_path)) as connection:
+            if account_text and (account_id is None or get_account_by_id(connection, account_id) is None):
+                errors["account_id"] = "Choose an existing account."
+            if errors:
+                return JSONResponse({"errors": errors}, status_code=422)
+            try:
+                result = save_upcoming_item(connection, (
+                    fields.kind, due_date, expected_amount, fields.description.strip(), account_id,
+                ), item_uuid)
+            except sqlite3.IntegrityError as error:
+                raise HTTPException(409, "The selected account is no longer available.") from error
+        if result is None:
+            raise HTTPException(409, "This item is no longer pending.")
+
+    @app.post("/api/upcoming", status_code=204)
+    def create_upcoming(fields: UpcomingFields):
+        return save_upcoming_data(fields)
+
+    @app.put("/api/upcoming/{item_uuid}", status_code=204)
+    def edit_upcoming(item_uuid: UUID, fields: UpcomingFields):
+        return save_upcoming_data(fields, str(item_uuid))
+
+    @app.post("/api/upcoming/{item_uuid}/cancel", status_code=204)
+    def cancel_upcoming(item_uuid: UUID):
+        with closing(connect_web_database(database_path)) as connection:
+            if not cancel_upcoming_item(connection, str(item_uuid)):
+                raise HTTPException(409, "This item is no longer pending.")
+
+    @app.post("/api/upcoming/{item_uuid}/confirm")
+    def confirm_upcoming(item_uuid: UUID, fields: ConfirmationFields):
+        with closing(connect_web_database(database_path)) as connection:
+            item = upcoming_confirmation(connection, str(item_uuid))
+            if item is None:
+                raise HTTPException(404, "This upcoming item could not be found.")
+            if item[0] == "confirmed":
+                return {"transaction_uuid": item[1]}
+            if item[0] == "cancelled":
+                raise HTTPException(409, "This item was cancelled.")
+
+            today = ledger_today()
+            actual_date = (fields.actual_date or "").strip() or today
+            amount = positive_integer(fields.amount)
+            account_id = positive_integer(fields.account_id)
+            errors = {}
+            if not valid_date(actual_date) or actual_date > today:
+                errors["actual_date"] = "Enter today’s date or an earlier date."
+            if amount is None:
+                errors["amount"] = "Enter the actual amount in positive whole yen."
+            if account_id is None or get_account_by_id(connection, account_id) is None:
+                errors["account_id"] = "Choose an existing account."
+            if errors:
+                return JSONResponse({"errors": errors}, status_code=422)
+            try:
+                transaction_uuid = confirm_upcoming_item(connection, str(item_uuid), amount, actual_date, account_id)
+            except sqlite3.IntegrityError as error:
+                raise HTTPException(409, "The account is unavailable or its balance would be outside the supported range.") from error
+            if transaction_uuid is None:
+                raise HTTPException(409, "This item is no longer pending.")
+            return {"transaction_uuid": transaction_uuid}
 
     @app.post("/api/expenses", status_code=204)
     def add_expense_data(fields: TransactionFields):

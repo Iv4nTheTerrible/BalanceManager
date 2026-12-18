@@ -315,3 +315,64 @@ class WebPageTests(unittest.TestCase):
         empty = self.client.get("/api/reports?year=2025&month=1").json()
         self.assertFalse(empty["in_progress"])
         self.assertEqual(empty["closing_balance"], "0")
+
+    @patch("database.ledger_today", return_value="2026-12-18")
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_upcoming_unknown_amount_and_blank_actual_date(self, api_clock, report_clock):
+        self.assertEqual(self.client.post("/api/upcoming", json={
+            "kind": "income", "due_date": "2026-12-20", "description": "Refund",
+        }).status_code, 204)
+        item = self.client.get("/api/upcoming").json()["items"][0]
+        self.assertIsNone(item["expected_amount"])
+        self.assertIsNone(item["account_id"])
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "5000")
+        self.assertEqual(self.client.get("/api/reports?year=2026&month=12").json()["totals"]["inflow"], "0")
+        confirm = f'/api/upcoming/{item["uuid"]}/confirm'
+        self.assertEqual(self.client.post(confirm, json={"account_id": str(self.cash)}).status_code, 422)
+        fields = {"amount": "1200", "account_id": str(self.cash), "actual_date": ""}
+        posted = self.client.post(confirm, json=fields)
+        self.assertEqual(posted.status_code, 200)
+        self.assertEqual(self.client.post(confirm, json=fields).json(), posted.json())
+        ledger = self.client.get("/api/dashboard").json()
+        self.assertEqual(ledger["balance"], "6200")
+        self.assertEqual(len(ledger["transactions"]), 1)
+        self.assertEqual(ledger["transactions"][0]["date"], "2026-12-18")
+        self.assertEqual(self.client.get("/api/reports?year=2026&month=12").json()["totals"]["inflow"], "1200")
+
+    @patch("database.ledger_today", return_value="2026-12-18")
+    @patch("web_app.ledger_today", return_value="2026-12-18")
+    def test_upcoming_backdate_and_trash_lifecycle(self, api_clock, report_clock):
+        fields = {"kind": "expense", "due_date": "2026-12-19", "expected_amount": "900"}
+        self.assertEqual(self.client.post("/api/upcoming", json=fields).status_code, 204)
+        item = self.client.get("/api/upcoming").json()["items"][0]
+        path = f'/api/upcoming/{item["uuid"]}'
+        self.assertEqual(self.client.put(path, json=fields | {"due_date": "2026-12-15"}).status_code, 204)
+        confirm = {"amount": "750", "actual_date": "2026-11-30", "account_id": str(self.cash)}
+        self.assertEqual(self.client.post(path + "/confirm", json=confirm | {"actual_date": "2026-12-19"}).status_code, 422)
+        self.assertEqual(self.client.post(path + "/confirm", json=confirm).status_code, 200)
+        report = self.client.get("/api/reports?year=2026&month=11").json()
+        self.assertEqual(report["totals"]["outflow"], "750")
+        transaction = self.client.get("/api/dashboard").json()["transactions"][0]
+        transaction_path = f'/api/transactions/{transaction["id"]}'
+        self.assertEqual(self.client.delete(transaction_path).status_code, 204)
+        self.assertEqual(self.client.get("/api/upcoming").json()["items"][0]["transaction_status"], "trash")
+        self.assertEqual(self.client.post(transaction_path + "/restore").status_code, 204)
+        self.assertEqual(self.client.get("/api/upcoming").json()["items"][0]["transaction_status"], "active")
+        self.assertEqual(self.client.delete(transaction_path).status_code, 204)
+        self.assertEqual(self.client.delete(transaction_path + "/permanent").status_code, 204)
+        result = self.client.get("/api/upcoming").json()["items"][0]
+        self.assertEqual((result["status"], result["transaction_status"], result["actual_amount"]), ("confirmed", "deleted", None))
+        self.assertEqual(self.client.post(path + "/confirm", json=confirm).json()["transaction_uuid"], transaction["uuid"])
+        self.assertEqual(self.client.get("/api/dashboard").json()["balance"], "5000")
+
+    def test_upcoming_due_date_order_and_cancellation(self):
+        fields = {"kind": "expense", "due_date": "2026-12-19"}
+        self.assertEqual(self.client.post("/api/upcoming", json=fields | {"expected_amount": "0"}).status_code, 422)
+        self.assertEqual(self.client.post("/api/upcoming", json=fields).status_code, 204)
+        self.assertEqual(self.client.post("/api/upcoming", json=fields | {"due_date": "2026-12-15"}).status_code, 204)
+        items = self.client.get("/api/upcoming").json()["items"]
+        self.assertEqual([item["due_date"] for item in items], ["2026-12-15", "2026-12-19"])
+        path = f'/api/upcoming/{items[0]["uuid"]}'
+        self.assertEqual(self.client.post(path + "/cancel").status_code, 204)
+        self.assertEqual(self.client.post(path + "/confirm", json={}).status_code, 409)
+        self.assertEqual(self.client.get("/api/upcoming").json()["items"], items[1:])

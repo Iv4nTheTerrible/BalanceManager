@@ -6,7 +6,7 @@ from uuid import uuid4
 
 
 WEB_DATABASE_PATH = Path(__file__).with_name("balance_manager_v2.db")
-WEB_SCHEMA_VERSION = 5
+WEB_SCHEMA_VERSION = 6
 JAPAN_TIME = timezone(timedelta(hours=9))
 
 
@@ -36,7 +36,9 @@ def _create_web_transactions(connection, table="transactions"):
 def _upgrade_web_database(connection, version):
     if version in (2, 3):
         _upgrade_record_only_accounts(connection, version)
-    _add_ledger_foundation(connection, inferred=True)
+    if version < 5:
+        _add_ledger_foundation(connection, inferred=True)
+    _add_upcoming_items(connection)
 
 
 def _upgrade_record_only_accounts(connection, version):
@@ -136,6 +138,25 @@ def _add_ledger_foundation(connection, *, inferred):
         WHEN EXISTS (SELECT 1 FROM purged_transactions WHERE uuid = NEW.uuid)
         BEGIN SELECT RAISE(ABORT, 'This transaction was permanently deleted'); END
         """)
+
+
+def _add_upcoming_items(connection):
+    connection.execute("""
+        CREATE TABLE upcoming_items (
+            id INTEGER PRIMARY KEY,
+            uuid TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL CHECK (kind IN ('income', 'expense')),
+            due_date TEXT NOT NULL,
+            expected_amount INTEGER CHECK (expected_amount IS NULL OR
+                (typeof(expected_amount) = 'integer' AND expected_amount > 0)),
+            description TEXT NOT NULL,
+            account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+            transaction_uuid TEXT UNIQUE,
+            confirmed_at TEXT,
+            CHECK ((status = 'confirmed') = (transaction_uuid IS NOT NULL AND confirmed_at IS NOT NULL))
+        )
+        """)
     connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
 
 
@@ -149,7 +170,7 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
         version = _web_schema_version(connection)
-        if version in (2, 3, 4):
+        if version in (2, 3, 4, 5):
             _upgrade_web_database(connection, version)
             return False
         if version == WEB_SCHEMA_VERSION:
@@ -171,6 +192,7 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
         _create_web_transactions(connection)
         connection.execute("INSERT INTO accounts (name, balance) VALUES ('Cash', ?)", (cash,))
         _add_ledger_foundation(connection, inferred=False)
+        _add_upcoming_items(connection)
     return True
 
 
@@ -181,10 +203,10 @@ def connect_web_database(database_path=WEB_DATABASE_PATH):
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         version = _web_schema_version(connection)
-        if version in (2, 3, 4):
+        if version in (2, 3, 4, 5):
             with _transaction_edit(connection):
                 version = _web_schema_version(connection)
-                if version in (2, 3, 4):
+                if version in (2, 3, 4, 5):
                     _upgrade_web_database(connection, version)
             version = _web_schema_version(connection)
         if version != WEB_SCHEMA_VERSION:
@@ -263,27 +285,100 @@ def insert_transaction(
     date,
     account_id=None,
 ):
+    with connection:
+        return _insert_transaction(connection, transaction_type, amount, description, date, account_id)
+
+
+def _insert_transaction(connection, transaction_type, amount, description, date, account_id):
     columns = "type, amount, description, date, account_id"
     values = (transaction_type, amount, description, date, account_id)
     if _web_schema_version(connection) == WEB_SCHEMA_VERSION:
         columns += ", uuid"
         values += (str(uuid4()),)
     placeholders = ", ".join("?" for _ in values)
-    try:
-        cursor = connection.execute(
-            f"INSERT INTO transactions ({columns}) VALUES ({placeholders})", values,
-        )
-        if account_id is not None:
-            change = transaction_balance_change(transaction_type, amount)
-            if not adjust_account_balance(connection, account_id, change):
-                raise sqlite3.IntegrityError("The selected account does not exist.")
-
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-
+    cursor = connection.execute(
+        f"INSERT INTO transactions ({columns}) VALUES ({placeholders})", values,
+    )
+    if account_id is not None:
+        change = transaction_balance_change(transaction_type, amount)
+        if not adjust_account_balance(connection, account_id, change):
+            raise sqlite3.IntegrityError("The selected account does not exist.")
     return cursor.lastrowid
+
+
+def get_upcoming_items(connection):
+    cursor = connection.execute("""
+        SELECT upcoming_items.uuid, upcoming_items.kind, due_date, expected_amount,
+               upcoming_items.description, upcoming_items.account_id, planned.name AS account_name,
+               upcoming_items.status, transaction_uuid, transactions.amount AS actual_amount,
+               transactions.date AS actual_date, actual.name AS actual_account_name,
+               CASE WHEN purged_transactions.uuid IS NOT NULL THEN 'deleted'
+                    WHEN transactions.deleted_at IS NOT NULL THEN 'trash'
+                    WHEN transactions.id IS NOT NULL THEN 'active' END AS transaction_status
+        FROM upcoming_items
+        LEFT JOIN accounts AS planned ON planned.id = upcoming_items.account_id
+        LEFT JOIN transactions ON transactions.uuid = upcoming_items.transaction_uuid
+        LEFT JOIN accounts AS actual ON actual.id = transactions.account_id
+        LEFT JOIN purged_transactions ON purged_transactions.uuid = upcoming_items.transaction_uuid
+        WHERE upcoming_items.status IN ('pending', 'confirmed')
+        ORDER BY due_date, upcoming_items.id
+        """)
+    columns = [column[0] for column in cursor.description]
+    return [dict(zip(columns, row)) for row in cursor]
+
+
+def save_upcoming_item(connection, values, item_uuid=None):
+    with connection:
+        if item_uuid is None:
+            item_uuid = str(uuid4())
+            connection.execute("""
+                INSERT INTO upcoming_items (kind, due_date, expected_amount, description, account_id, uuid)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, (*values, item_uuid))
+        else:
+            cursor = connection.execute("""
+                UPDATE upcoming_items SET kind = ?, due_date = ?, expected_amount = ?, description = ?, account_id = ?
+                WHERE uuid = ? AND status = 'pending'
+                """, (*values, item_uuid))
+            if not cursor.rowcount:
+                return None
+    return item_uuid
+
+
+def cancel_upcoming_item(connection, item_uuid):
+    with connection:
+        cursor = connection.execute(
+            "UPDATE upcoming_items SET status = 'cancelled' WHERE uuid = ? AND status = 'pending'",
+            (item_uuid,),
+        )
+    return bool(cursor.rowcount)
+
+
+def upcoming_confirmation(connection, item_uuid):
+    return connection.execute(
+        "SELECT status, transaction_uuid, kind, description FROM upcoming_items WHERE uuid = ?",
+        (item_uuid,),
+    ).fetchone()
+
+
+def confirm_upcoming_item(connection, item_uuid, amount, actual_date, account_id):
+    with _transaction_edit(connection):
+        item = upcoming_confirmation(connection, item_uuid)
+        if item is None or item[0] == 'cancelled':
+            return None
+        status, transaction_uuid, kind, description = item
+        if status == 'confirmed':
+            return transaction_uuid
+
+        transaction_id = _insert_transaction(connection, kind, amount, description, actual_date, account_id)
+        transaction_uuid = connection.execute(
+            "SELECT uuid FROM transactions WHERE id = ?", (transaction_id,),
+        ).fetchone()[0]
+        connection.execute("""
+            UPDATE upcoming_items SET status = 'confirmed', transaction_uuid = ?, confirmed_at = CURRENT_TIMESTAMP
+            WHERE uuid = ?
+            """, (transaction_uuid, item_uuid))
+        return transaction_uuid
 
 
 TRANSACTION_SELECT = """

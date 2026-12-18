@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'ledger.dart';
 import 'reports.dart';
 
+import 'upcoming.dart';
 const forest = Color(0xff153d30);
 const paper = Color(0xfff4f6f2);
 const border = Color(0xffdce4dc);
@@ -75,10 +76,12 @@ class _LedgerScreenState extends State<LedgerScreen> {
     if (mounted) {
       setState(() {
         ledgerRevision++;
-        if (view != LedgerView.reports) loadLedger();
+        if (view != LedgerView.reports && view != LedgerView.upcoming)
+          loadLedger();
       });
     }
   }
+  upcoming('Upcoming'),
 
   Future<void> edit(Transaction transaction, Ledger data) async {
     final saved = await showDialog<bool>(
@@ -243,7 +246,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
                                 if (destination == view) return;
                                 setState(() {
                                   view = destination;
-                                  if (view != LedgerView.reports) loadLedger();
+                                  if (view != LedgerView.reports &&
+                                      view != LedgerView.upcoming)
+                                    loadLedger();
                                 });
                               },
                               child: Text(destination.label),
@@ -258,7 +263,11 @@ class _LedgerScreenState extends State<LedgerScreen> {
           ),
           Expanded(
             child: IndexedStack(
-              index: view == LedgerView.reports ? 1 : 0,
+              index: switch (view) {
+                LedgerView.reports => 1,
+                LedgerView.upcoming => 2,
+                _ => 0,
+              },
               sizing: StackFit.expand,
               children: [
                 FutureBuilder<Ledger>(
@@ -415,6 +424,13 @@ class Panels extends StatelessWidget {
           const SizedBox(width: 20),
           Expanded(flex: accountMode ? 3 : 5, child: second),
         ],
+                Frame(
+                  child: UpcomingScreen(
+                    api: api,
+                    active: view == LedgerView.upcoming,
+                    onConfirmed: reload,
+                  ),
+                ),
       );
     },
   );

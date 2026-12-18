@@ -131,7 +131,7 @@ class WebDatabaseTests(unittest.TestCase):
                     old.execute(f"PRAGMA user_version = {version}")
 
                 with closing(database.connect_web_database(old_path)) as reopened:
-                    self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 5)
+                    self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 6)
                     self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
                     self.assertEqual(database.get_web_accounts(reopened), [(1, "Cash", 4000, "personal")])
                     self.assertIsNone(database.get_account_by_id(reopened, 2))
@@ -145,6 +145,31 @@ class WebDatabaseTests(unittest.TestCase):
                     new_id = database.insert_transaction(reopened, "for_others", 100, "Later", "2026-12-15")
                     self.assertEqual(new_id, 10)
                 self.assertFalse(database.initialize_web_database(100, old_path))
+
+    def test_upcoming_migration_retains_version_five_ledger(self):
+        transaction_id = self.add_expense(self.cash)
+        before = database.get_recent_transactions(self.connection, include_uuid=True)
+        with self.connection:
+            self.connection.execute("DROP TABLE upcoming_items")
+            self.connection.execute("PRAGMA user_version = 5")
+        with closing(database.connect_web_database(self.path)) as migrated:
+            self.assertEqual(database.get_recent_transactions(migrated, include_uuid=True), before)
+            self.assertEqual(before[0][0], transaction_id)
+            self.assertEqual(database.get_total_balance(migrated), 4000)
+            self.assertEqual(database.get_upcoming_items(migrated), [])
+
+    def test_upcoming_post_rolls_back_if_marking_confirmed_fails(self):
+        item = database.save_upcoming_item(self.connection, ("income", "2026-12-20", None, "Refund", None))
+        with self.connection:
+            self.connection.execute("""
+                CREATE TRIGGER fail_confirmation BEFORE UPDATE OF status ON upcoming_items
+                BEGIN SELECT RAISE(ABORT, 'Confirmation failed'); END
+                """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            database.confirm_upcoming_item(self.connection, item, 1000, "2026-12-18", self.cash)
+        self.assertEqual(database.get_recent_transactions(self.connection), [])
+        self.assertEqual(database.get_total_balance(self.connection), 5000)
+        self.assertEqual(database.upcoming_confirmation(self.connection, item)[0], "pending")
 
     def test_version_four_migration_infers_openings_and_keeps_uuids(self):
         old_path = self.path.with_name("version-4.db")

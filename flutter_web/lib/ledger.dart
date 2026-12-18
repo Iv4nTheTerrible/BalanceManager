@@ -129,6 +129,16 @@ class LedgerReport {
 }
 
 class LedgerApi {
+  Future<UpcomingData> loadUpcoming() async {
+    final response = await http.get(Uri.base.resolve('/api/upcoming'));
+    if (response.statusCode != 200) {
+      throw const FormatException('Could not load upcoming items.');
+    }
+    return UpcomingData(
+      jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
+    );
+  }
+
   Future<LedgerReport> loadReport({int? year, int? month}) async {
     final uri = Uri.base
         .resolve('/api/reports')
@@ -180,7 +190,7 @@ class LedgerApi {
       request.body = jsonEncode(fields);
     }
     final response = await http.Response.fromStream(await request.send());
-    if (response.statusCode == 204) return;
+    if (response.statusCode == 204 || response.statusCode == 200) return;
     if (response.statusCode == 422) {
       final data = jsonDecode(utf8.decode(response.bodyBytes));
       if (data is Map<String, dynamic> && data['errors'] is Map) {
@@ -195,6 +205,52 @@ class LedgerApi {
     }
     throw const FormatException('Could not save.');
   }
+}
+
+class UpcomingData {
+  UpcomingData(Map<String, dynamic> data)
+    : today = data['today'] as String,
+      accounts = (data['accounts'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(Account.new)
+          .toList(),
+      items = (data['items'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(UpcomingItem.new)
+          .toList();
+
+  final String today;
+  final List<Account> accounts;
+  final List<UpcomingItem> items;
+}
+
+class UpcomingItem {
+  UpcomingItem(Map<String, dynamic> data)
+    : uuid = data['uuid'] as String,
+      kind = data['kind'] as String,
+      dueDate = data['due_date'] as String,
+      expectedAmount = data['expected_amount'] as String?,
+      description = data['description'] as String,
+      accountId = data['account_id'] as String?,
+      accountName = data['account_name'] as String?,
+      confirmed = data['status'] == 'confirmed',
+      actualAmount = data['actual_amount'] as String?,
+      actualDate = data['actual_date'] as String?,
+      actualAccountName = data['actual_account_name'] as String?,
+      transactionStatus = data['transaction_status'] as String?;
+
+  final String uuid, kind, dueDate, description;
+  final String? expectedAmount,
+      accountId,
+      accountName,
+      actualAmount,
+      actualDate,
+      actualAccountName,
+      transactionStatus;
+  final bool confirmed;
+
+  String get direction => kind == 'income' ? 'In' : 'Out';
+  String get label => description.isEmpty ? direction : description;
 }
 
 String yen(String amount) {

@@ -100,6 +100,10 @@ Open **Reports** for monthly and annual totals across your accounts. The report
 uses transaction dates and Japan calendar periods. It refreshes from the ledger
 each time you return to Reports, so correcting a date also updates past periods.
 
+Use **Upcoming** to schedule an **In** or **Out** with a due date. Leave the
+expected amount blank if you only know when it is due. Enter the actual amount
+and choose an account when confirming. A blank actual date uses today in Japan.
+
 FastAPI serves the Flutter build and the JSON API from the same local address.
 The earlier browser page is available at `/classic` and opens by default when
 the Flutter build is missing.

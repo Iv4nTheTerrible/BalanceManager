@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 import recurrence
 from database import (
-    InsufficientFunds,
+    InsufficientFunds, account_details,
     WEB_DATABASE_PATH,
     cancel_upcoming_item,
     confirm_upcoming_item,
@@ -56,9 +56,17 @@ class NewTransactionFields(TransactionFields):
     kind: Literal["income", "expense", "for_others", "transfer"]
 
 
-class AccountFields(BaseModel):
+Category = Literal["bank", "wallet", "savings", "other"]
+
+
+class AccountEdit(BaseModel, extra="forbid"):
     name: str = ""
-    balance: str = ""
+    category: Category = "other"
+    description: str = ""
+
+
+class AccountFields(AccountEdit):
+    balance: str = "0"
 
 
 class UpcomingFields(BaseModel):
@@ -167,7 +175,7 @@ def save_account(connection, fields):
 
     try:
         with connection:
-            insert_account(connection, fields.name, balance)
+            insert_account(connection, fields.name, balance, fields.category, fields.description.strip())
     except sqlite3.IntegrityError:
         errors["name"] = "An account with this name already exists."
     return errors
@@ -220,10 +228,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
             payload = {
                 "balance": str(get_total_balance(connection)),
                 "today": ledger_today(),
-                "accounts": [
-                    {"id": str(id), "uuid": uuid, "name": name, "balance": str(balance), "kind": kind}
-                    for id, name, balance, kind, uuid in get_web_accounts(connection, include_uuid=True)
-                ],
+                "accounts": account_details(connection),
                 "transactions": [transaction_json(row) for row in rows],
             }
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
@@ -439,6 +444,31 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
             errors = save_account(connection, fields)
         if errors:
             return JSONResponse({"errors": errors}, status_code=422)
+
+    @app.put("/api/accounts/{account_id}", status_code=204)
+    def edit_account(account_id: TransactionId, fields: AccountEdit):
+        if not fields.name.strip():
+            raise HTTPException(422, "Enter an account name.")
+        with closing(connect_web_database(database_path)) as db, db:
+            try:
+                changed = db.execute("""UPDATE accounts SET name=?, description=?, category=?, needs_review=0
+                    WHERE id=? AND active=1 AND kind='personal'""",
+                    (fields.name.strip(), fields.description.strip(), fields.category, account_id))
+            except sqlite3.IntegrityError as error:
+                raise HTTPException(409, "Use a unique name and keep the Cash type fixed.") from error
+            if not changed.rowcount:
+                raise HTTPException(409, "Only active accounts can be edited.")
+
+    @app.post("/api/accounts/classify", status_code=204)
+    def classify_accounts(choices: dict[str, Category]):
+        with closing(connect_web_database(database_path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            eligible = {str(row[0]) for row in db.execute(
+                "SELECT id FROM accounts WHERE needs_review=1 AND active=1 AND is_cash=0")}
+            if not choices.keys() <= eligible:
+                raise HTTPException(409, "Account types changed. Reload Accounts.")
+            db.executemany("UPDATE accounts SET category=?, needs_review=0 WHERE id=?",
+                           [(choices.get(key, "other"), key) for key in eligible])
 
     def render_page(request, connection, values, errors=None, status_code=200):
         connection.execute("BEGIN")

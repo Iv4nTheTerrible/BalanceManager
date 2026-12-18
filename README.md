@@ -95,11 +95,12 @@ keeps the movement unchanged.
 ordered by when they were added. The date you enter can be earlier or later
 than the other dates in the list.
 
-Open **Accounts** to see individual balances and add a bank account or wallet
-with its starting balance in whole yen. The new account is available in the
-transaction form immediately.
+Open **Accounts** to add a bank account, digital wallet, savings account or
+other account. The starting balance defaults to zero. The first visit after
+upgrading offers a one-time review of existing accounts. Skip or leave a type
+blank to use Other. Cash can be renamed but stays active with its original role.
 
-Use **Transactions** to edit or delete any entry. Deleted entries move to
+Use **Transactions** to edit or delete unlocked entries. Deleted entries move to
 **Trash** and their effect on the balance is reversed. Restoring an entry
 applies its balance change again. Choose **Delete permanently** in Trash and
 confirm to erase an entry from the ledger.

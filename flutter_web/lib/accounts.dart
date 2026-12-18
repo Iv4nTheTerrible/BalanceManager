@@ -1,0 +1,297 @@
+import 'package:flutter/material.dart';
+import 'ledger.dart';
+
+const categories = {
+  'cash': ('Cash', Icons.payments_outlined),
+  'bank': ('Bank account', Icons.account_balance_outlined),
+  'wallet': ('Digital wallet', Icons.wallet_outlined),
+  'savings': ('Savings account', Icons.savings_outlined),
+  'other': ('Other', Icons.credit_card),
+};
+
+class AccountsView extends StatefulWidget {
+  const AccountsView({
+    super.key,
+    required this.data,
+    required this.api,
+    required this.reload,
+  });
+  final Ledger data;
+  final LedgerApi api;
+  final VoidCallback reload;
+  @override
+  State<AccountsView> createState() => _AccountsViewState();
+}
+
+class _AccountsViewState extends State<AccountsView> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.data.allAccounts.any((a) => a.review)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) open('Classify accounts');
+      });
+    }
+  }
+
+  Future<void> open(String action, [Account? account]) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AccountDialog(
+        action: action,
+        account: account,
+        data: widget.data,
+        api: widget.api,
+      ),
+    );
+    if (mounted && saved == true) widget.reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accounts = widget.data.accounts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 10,
+          runSpacing: 12,
+          children: [
+            FilledButton.icon(
+              onPressed: () => open('Add account'),
+              icon: const Icon(Icons.add),
+              label: const Text('Add account'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        for (final a in accounts)
+          Card.outlined(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 16, 4, 16),
+              child: Row(
+                children: [
+                  Icon(
+                    categories[a.category]!.$2,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(a.name, style: theme.textTheme.titleMedium),
+                        Text(
+                          [
+                            categories[a.category]!.$1,
+                            if (a.description.isNotEmpty) a.description,
+                          ].join(' · '),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      yen(a.balance),
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Actions for ${a.name}',
+                    onSelected: (action) => open(action, a),
+                    itemBuilder: (_) => [
+                      for (final action in [
+                        if (a.active) ...['Edit account'],
+                      ])
+                        PopupMenuItem(value: action, child: Text(action)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class AccountDialog extends StatefulWidget {
+  const AccountDialog({
+    super.key,
+    required this.action,
+    required this.account,
+    required this.data,
+    required this.api,
+  });
+  final String action;
+  final Account? account;
+  final Ledger data;
+  final LedgerApi api;
+  @override
+  State<AccountDialog> createState() => _AccountDialogState();
+}
+
+class _AccountDialogState extends State<AccountDialog> {
+  Account? get account => widget.account;
+  String get action => widget.action;
+  bool get review => action == 'Classify accounts';
+  late String name = account?.name ?? '';
+  late String description = account?.description ?? '';
+  late String category = account?.category ?? 'bank';
+  String balance = '';
+  final choices = <String, String>{};
+  String? error;
+  bool saving = false;
+  Future<void> save({bool skip = false}) async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    final a = account;
+    try {
+      if (review) {
+        await widget.api.save('accounts/classify', skip ? {} : choices);
+      } else {
+        await widget.api.update(
+          a == null ? 'POST' : 'PUT',
+          a == null ? 'accounts' : 'accounts/${a.id}',
+          {
+            'name': name,
+            'description': description,
+            if (category != 'cash') 'category': category,
+            if (a == null) 'balance': balance.trim().isEmpty ? '0' : balance,
+          },
+        );
+      }
+      if (mounted) Navigator.pop(context, true);
+    } on SaveError catch (e) {
+      if (mounted) setState(() => error = e.fields.values.first);
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => error =
+              'Could not confirm the change. Refresh Accounts before retrying.',
+        );
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Widget typeField(
+    String label,
+    String? initial,
+    ValueChanged<String> select,
+  ) => DropdownButtonFormField<String>(
+    initialValue: initial,
+    isExpanded: true,
+    decoration: InputDecoration(labelText: label),
+    items: [
+      for (final entry in categories.entries)
+        if (entry.key != 'cash')
+          DropdownMenuItem(value: entry.key, child: Text(entry.value.$1)),
+    ],
+    onChanged: saving ? null : (value) => select(value!),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final a = account;
+    return PopScope(
+      canPop: !saving && !review,
+      child: AlertDialog(
+        scrollable: true,
+        title: Text(action),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 16,
+            children: [
+              if (review) ...[
+                const Text(
+                  'Unselected accounts will use Other. You can change types later in Edit account.',
+                ),
+                for (final item in widget.data.allAccounts.where(
+                  (a) => a.review,
+                ))
+                  typeField(
+                    item.name,
+                    choices[item.id],
+                    (v) => choices[item.id] = v,
+                  ),
+              ] else ...[
+                TextFormField(
+                  initialValue: name,
+                  enabled: !saving,
+                  decoration: const InputDecoration(labelText: 'Account name'),
+                  onChanged: (v) => name = v,
+                ),
+                if (category == 'cash')
+                  const Text('Account type · Cash')
+                else
+                  typeField('Account type', category, (v) => category = v),
+                if (a == null)
+                  TextFormField(
+                    enabled: !saving,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      signed: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Starting balance (¥, optional)',
+                      hintText: '0',
+                    ),
+                    onChanged: (v) => balance = v,
+                  ),
+                TextFormField(
+                  initialValue: description,
+                  enabled: !saving,
+                  decoration: const InputDecoration(
+                    labelText: 'Description (optional)',
+                  ),
+                  onChanged: (v) => description = v,
+                ),
+              ],
+              if (error != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: saving
+                ? null
+                : () {
+                    if (review) {
+                      save(skip: true);
+                    } else {
+                      Navigator.pop(context);
+                    }
+                  },
+            child: Text(review ? 'Skip' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: saving ? null : () => save(),
+            child: Text('Save changes'),
+          ),
+        ],
+      ),
+    );
+  }
+}

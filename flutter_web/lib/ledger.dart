@@ -6,7 +6,17 @@ class Account {
   Account(Map<String, dynamic> data)
     : id = data['id'] as String,
       name = data['name'] as String,
+      category = data['category'] as String? ?? 'other',
+      description = data['description'] as String? ?? '',
+      active = data['active'] as bool? ?? true,
+      review = data['needs_review'] as bool? ?? false,
+      pending = data['pending'] as int? ?? 0,
+      schedules = data['schedules'] as int? ?? 0,
       balance = data['balance'] as String;
+
+  final String category, description;
+  final bool active, review;
+  final int pending, schedules;
 
   final String id;
   final String name;
@@ -57,7 +67,7 @@ class Ledger {
   Ledger(Map<String, dynamic> data)
     : balance = data['balance'] as String,
       today = data['today'] as String,
-      accounts = (data['accounts'] as List)
+      allAccounts = (data['accounts'] as List)
           .cast<Map<String, dynamic>>()
           .map(Account.new)
           .toList(),
@@ -68,7 +78,8 @@ class Ledger {
 
   final String balance;
   final String today;
-  final List<Account> accounts;
+  final List<Account> allAccounts;
+  late final accounts = allAccounts.where((a) => a.active).toList();
   final List<Transaction> transactions;
 }
 
@@ -204,7 +215,9 @@ class LedgerApi {
         throw SaveError(Map<String, String>.from(data['errors'] as Map));
       }
     }
-    if (response.statusCode == 404 || response.statusCode == 409) {
+    if (response.statusCode == 404 ||
+        response.statusCode == 409 ||
+        response.statusCode == 422) {
       final data = jsonDecode(utf8.decode(response.bodyBytes));
       if (data is Map<String, dynamic> && data['detail'] is String) {
         throw SaveError({'transaction': data['detail'] as String});

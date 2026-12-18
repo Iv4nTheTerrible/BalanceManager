@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
 import 'ledger.dart';
+import 'accounts.dart';
 import 'reports.dart';
 import 'upcoming.dart';
 
@@ -126,7 +127,6 @@ class _LedgerScreenState extends State<LedgerScreen> {
           constraints: const BoxConstraints(maxWidth: 460),
           child: SingleChildScrollView(
             child: EntryForm(
-              accountMode: false,
               data: data,
               api: api,
               transaction: transaction,
@@ -375,8 +375,6 @@ class _LedgerScreenState extends State<LedgerScreen> {
                           transactionAction(action, transaction, data),
                     );
                     final form = EntryForm(
-                      key: ValueKey(showAccounts),
-                      accountMode: showAccounts,
                       data: data,
                       api: api,
                       onSaved: reload,
@@ -416,14 +414,14 @@ class _LedgerScreenState extends State<LedgerScreen> {
                                 ),
                                 const SizedBox(height: 16),
                                 transactions,
-                              ] else
-                                Panels(
-                                  first: showAccounts
-                                      ? AccountList(data.accounts)
-                                      : form,
-                                  second: showAccounts ? form : transactions,
-                                  accountMode: showAccounts,
-                                ),
+                              ] else if (showAccounts)
+                                AccountsView(
+                                  data: data,
+                                  api: api,
+                                  reload: reload,
+                                )
+                              else
+                                Panels(first: form, second: transactions),
                             ],
                           ),
                         ),
@@ -472,16 +470,10 @@ class Frame extends StatelessWidget {
 }
 
 class Panels extends StatelessWidget {
-  const Panels({
-    super.key,
-    required this.first,
-    required this.second,
-    required this.accountMode,
-  });
+  const Panels({super.key, required this.first, required this.second});
 
   final Widget first;
   final Widget second;
-  final bool accountMode;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -495,9 +487,9 @@ class Panels extends StatelessWidget {
             : CrossAxisAlignment.start,
         mainAxisSize: stacked ? MainAxisSize.min : MainAxisSize.max,
         children: [
-          Expanded(flex: stacked ? 0 : (accountMode ? 5 : 3), child: first),
+          Expanded(flex: stacked ? 0 : 3, child: first),
           const SizedBox(width: 20, height: 20),
-          Expanded(flex: stacked ? 0 : (accountMode ? 3 : 5), child: second),
+          Expanded(flex: stacked ? 0 : 5, child: second),
         ],
       );
     },
@@ -566,25 +558,6 @@ class Panel extends StatelessWidget {
         child,
       ],
     ),
-  );
-}
-
-class AccountList extends StatelessWidget {
-  const AccountList(this.accounts, {super.key});
-
-  final List<Account> accounts;
-
-  @override
-  Widget build(BuildContext context) => Panel(
-    title: 'Account balances',
-    child: accounts.isEmpty
-        ? const Text('No accounts yet.')
-        : Column(
-            children: [
-              for (final account in accounts)
-                LedgerRow(account.name, '', yen(account.balance)),
-            ],
-          ),
   );
 }
 
@@ -742,7 +715,7 @@ class LedgerRow extends StatelessWidget {
 class EntryForm extends StatefulWidget {
   const EntryForm({
     super.key,
-    required this.accountMode,
+
     required this.data,
     required this.api,
     required this.onSaved,
@@ -750,7 +723,6 @@ class EntryForm extends StatefulWidget {
     this.onCancel,
   });
 
-  final bool accountMode;
   final Ledger data;
   final LedgerApi api;
   final VoidCallback onSaved;
@@ -762,9 +734,8 @@ class EntryForm extends StatefulWidget {
 }
 
 class _EntryFormState extends State<EntryForm> {
-  final name = TextEditingController();
   late final amount = TextEditingController(
-    text: widget.accountMode ? '0' : widget.transaction?.amount ?? '',
+    text: widget.transaction?.amount ?? '',
   );
   late final date = TextEditingController(
     text: widget.transaction?.date ?? widget.data.today,
@@ -786,7 +757,6 @@ class _EntryFormState extends State<EntryForm> {
 
   @override
   void dispose() {
-    name.dispose();
     amount.dispose();
     date.dispose();
     description.dispose();
@@ -795,7 +765,7 @@ class _EntryFormState extends State<EntryForm> {
 
   Future<void> save() async {
     if (saving) return;
-    if (!widget.accountMode && widget.transaction?.date != date.text) {
+    if (widget.transaction?.date != date.text) {
       final error = dateError(date.text, widget.data.today);
       if (error != null) {
         setState(() => errors = {'date': error});
@@ -834,30 +804,19 @@ class _EntryFormState extends State<EntryForm> {
       message = null;
     });
     try {
-      if (widget.accountMode) {
-        await widget.api.save('accounts', {
-          'name': name.text,
-          'balance': amount.text,
-        });
-      } else {
-        final fields = {
-          if (!forOthers) 'account_id': account ?? '',
-          if (transfer) 'destination_account_id': destination!,
-          'amount': amount.text,
-          'date': date.text,
-          'description': description.text,
-        };
-        final transaction = widget.transaction;
-        if (transaction == null) {
-          await widget.api.save('transactions', {...fields, 'kind': kind});
-        } else {
-          await widget.api.update(
-            'PUT',
-            'transactions/${transaction.id}',
-            fields,
-          );
-        }
-      }
+      final fields = {
+        if (!forOthers) 'account_id': account ?? '',
+        if (transfer) 'destination_account_id': destination!,
+        'amount': amount.text,
+        'date': date.text,
+        'description': description.text,
+      };
+      final transaction = widget.transaction;
+      await widget.api.update(
+        transaction == null ? 'POST' : 'PUT',
+        transaction == null ? 'transactions' : 'transactions/${transaction.id}',
+        {...fields, if (transaction == null) 'kind': kind},
+      );
     } on SaveError catch (error) {
       if (mounted)
         setState(() {
@@ -875,10 +834,7 @@ class _EntryFormState extends State<EntryForm> {
     } finally {
       if (mounted) setState(() => saving = false);
     }
-    if (mounted &&
-        !widget.accountMode &&
-        widget.transaction == null &&
-        forOthers) {
+    if (mounted && widget.transaction == null && forOthers) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Payment recorded in Transactions.')),
       );
@@ -907,13 +863,12 @@ class _EntryFormState extends State<EntryForm> {
 
   @override
   Widget build(BuildContext context) {
-    final isAccount = widget.accountMode;
     final editing = widget.transaction != null;
-    final addingTransaction = !isAccount && !editing;
+    final addingTransaction = !editing;
     final form = Panel(
       title: editing
           ? (transfer ? 'Edit transfer' : 'Edit transaction')
-          : (isAccount ? 'Add account' : 'Add transaction'),
+          : 'Add transaction',
       child: AutofillGroup(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -952,16 +907,7 @@ class _EntryFormState extends State<EntryForm> {
               ),
             if (addingTransaction && widget.data.accounts.length < 2)
               const Text('Add a second account to enable transfers.'),
-            if (isAccount)
-              TextField(
-                controller: name,
-                enabled: !saving,
-                decoration: InputDecoration(
-                  labelText: 'Account name',
-                  errorText: errors['name'],
-                ),
-              )
-            else if (!forOthers)
+            if (!forOthers)
               DropdownButtonFormField<String>(
                 isExpanded: true,
                 initialValue: account,
@@ -1018,36 +964,35 @@ class _EntryFormState extends State<EntryForm> {
             TextField(
               controller: amount,
               enabled: !saving,
-              keyboardType: TextInputType.numberWithOptions(signed: isAccount),
+              keyboardType: TextInputType.number,
               onSubmitted: (_) => save(),
               decoration: InputDecoration(
-                labelText: isAccount ? 'Starting balance (¥)' : 'Amount (¥)',
-                errorText: errors[isAccount ? 'balance' : 'amount'],
+                labelText: 'Amount (¥)',
+                errorText: errors['amount'],
               ),
             ),
-            if (!isAccount) ...[
-              TextField(
-                controller: date,
-                enabled: !saving,
-                decoration: InputDecoration(
-                  labelText: 'Date (YYYY-MM-DD)',
-                  errorText: errors['date'],
-                  suffixIcon: IconButton(
-                    tooltip: 'Choose date',
-                    onPressed: saving ? null : pickDate,
-                    icon: const Icon(Icons.calendar_today_outlined),
-                  ),
+
+            TextField(
+              controller: date,
+              enabled: !saving,
+              decoration: InputDecoration(
+                labelText: 'Date (YYYY-MM-DD)',
+                errorText: errors['date'],
+                suffixIcon: IconButton(
+                  tooltip: 'Choose date',
+                  onPressed: saving ? null : pickDate,
+                  icon: const Icon(Icons.calendar_today_outlined),
                 ),
               ),
-              TextField(
-                controller: description,
-                enabled: !saving,
-                onSubmitted: (_) => save(),
-                decoration: const InputDecoration(
-                  labelText: 'Description (optional)',
-                ),
+            ),
+            TextField(
+              controller: description,
+              enabled: !saving,
+              onSubmitted: (_) => save(),
+              decoration: const InputDecoration(
+                labelText: 'Description (optional)',
               ),
-            ],
+            ),
             if (message != null)
               Semantics(liveRegion: true, child: Text(message!)),
             FilledButton(
@@ -1055,9 +1000,7 @@ class _EntryFormState extends State<EntryForm> {
               child: Text(
                 saving
                     ? 'Saving…'
-                    : (editing
-                          ? 'Save changes'
-                          : (isAccount ? 'Save account' : 'Save transaction')),
+                    : (editing ? 'Save changes' : 'Save transaction'),
               ),
             ),
             if (widget.onCancel != null)

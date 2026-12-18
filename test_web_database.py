@@ -48,6 +48,7 @@ class WebDatabaseTests(unittest.TestCase):
         items = database.get_upcoming_items(db)
         rows = [database.get_transactions(db, deleted=d, include_uuid=True) for d in (False, True)]
         with db:
+            db.execute("DROP TRIGGER protect_cash")
             db.execute("DROP INDEX single_cash")
             db.execute("ALTER TABLE accounts DROP COLUMN is_cash")
             db.execute("""CREATE TABLE old_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT,

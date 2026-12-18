@@ -8,7 +8,7 @@ import recurrence
 
 
 WEB_DATABASE_PATH = Path(__file__).with_name("balance_manager_v2.db")
-WEB_SCHEMA_VERSION = 8
+WEB_SCHEMA_VERSION = 9
 JAPAN_TIME = timezone(timedelta(hours=9))
 
 
@@ -24,13 +24,16 @@ def _create_web_transactions(connection, table="transactions"):
     connection.execute(f"""
         CREATE TABLE {table} (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT NOT NULL CHECK (type IN ('income', 'expense', 'for_others', 'transfer')),
-            amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer' AND amount >= 0),
+            type TEXT NOT NULL CHECK (type IN ('income', 'expense', 'for_others', 'transfer', 'adjustment')),
+            amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer' AND (amount >= 0 OR type='adjustment')),
+            adjustment_before INTEGER,
             description TEXT NOT NULL,
             date TEXT NOT NULL,
             account_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT,
             destination_account_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT,
             deleted_at TEXT,
+            CHECK ((type='adjustment') = (adjustment_before IS NOT NULL)),
+            CHECK (type!='adjustment' OR (amount!=0 AND length(trim(description))>0 AND deleted_at IS NULL)),
             CHECK ((type = 'transfer') = (destination_account_id IS NOT NULL)),
             CHECK (type != 'transfer' OR (amount > 0 AND account_id != destination_account_id)),
             CHECK ((type = 'for_others') = (account_id IS NULL))
@@ -52,7 +55,7 @@ def _upgrade_web_database(connection, version):
                    "status, transaction_uuid, confirmed_at")
         connection.execute(f"INSERT INTO upcoming_items ({columns}) SELECT {columns} FROM upcoming_v6")
         connection.execute("DROP TABLE upcoming_v6")
-    _enable_transfers(connection)
+    _enable_account_management(connection)
 
 
 def _upgrade_record_only_accounts(connection, version):
@@ -173,13 +176,15 @@ def _transaction_constraints(connection):
         """)
 
 
-def _enable_transfers(connection):
+def _enable_account_management(connection):
     # SQLite requires a rebuild to extend the transaction type CHECK.
     columns = {row[1] for row in connection.execute("PRAGMA table_info(transactions)")}
-    if "destination_account_id" not in columns:
+    if "adjustment_before" not in columns:
         _create_web_transactions(connection, "transactions_new")
         connection.execute("ALTER TABLE transactions_new ADD COLUMN uuid TEXT NOT NULL DEFAULT ''")
         names = "id, type, amount, description, date, account_id, deleted_at, uuid"
+        if "destination_account_id" in columns:
+            names += ", destination_account_id"
         connection.execute(f"INSERT INTO transactions_new ({names}) SELECT {names} FROM transactions")
         _replace_transactions(connection)
         _transaction_constraints(connection)
@@ -189,7 +194,44 @@ def _enable_transfers(connection):
         connection.execute("ALTER TABLE accounts ADD COLUMN is_cash INTEGER NOT NULL DEFAULT 0 CHECK(is_cash IN (0,1))")
         connection.execute("CREATE UNIQUE INDEX single_cash ON accounts(is_cash) WHERE is_cash=1")
         connection.execute("UPDATE accounts SET is_cash=1 WHERE name='Cash' COLLATE NOCASE AND kind='personal'")
+    if not any(row[1] == "category" for row in connection.execute("PRAGMA table_info(accounts)")):
+        connection.execute("""ALTER TABLE accounts ADD COLUMN category TEXT NOT NULL DEFAULT 'other'
+                              CHECK(category IN ('bank','wallet','savings','other'))""")
+        connection.execute("ALTER TABLE accounts ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+        connection.execute("ALTER TABLE accounts ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))")
+        connection.execute("ALTER TABLE accounts ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0")
+        connection.execute("UPDATE accounts SET needs_review=1 WHERE is_cash=0 AND kind='personal'")
+        connection.execute("""CREATE TABLE account_status_events(
+            id INTEGER PRIMARY KEY, uuid TEXT UNIQUE NOT NULL,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+            date TEXT NOT NULL, active INTEGER NOT NULL CHECK(active IN (0,1)), balance INTEGER NOT NULL
+        )""")
+    _guard_accounts(connection)
     connection.execute(f"PRAGMA user_version = {WEB_SCHEMA_VERSION}")
+
+
+def _guard_accounts(db):
+    db.execute("""CREATE TRIGGER IF NOT EXISTS protect_cash BEFORE UPDATE ON accounts
+        WHEN NEW.is_cash != OLD.is_cash OR (OLD.is_cash AND (NOT NEW.active OR NEW.category != OLD.category))
+        BEGIN SELECT RAISE(ABORT,'Cash must remain active and keep its type'); END""")
+    for action in ('INSERT', 'UPDATE', 'DELETE'):
+        refs = []
+        if action != 'INSERT':
+            refs.append('OLD')
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS permanent_adjustment_{action} BEFORE {action} ON transactions
+                WHEN OLD.type='adjustment'
+                BEGIN SELECT RAISE(ABORT,'Adjustments are permanent'); END""")
+        if action != 'DELETE':
+            refs.append('NEW')
+        ids = ','.join(f'{ref}.account_id,{ref}.destination_account_id' for ref in refs)
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS locked_transaction_{action} BEFORE {action} ON transactions
+            WHEN EXISTS (SELECT 1 FROM accounts WHERE active=0 AND id IN ({ids}))
+            BEGIN SELECT RAISE(ABORT,'Reactivate the linked account first'); END""")
+    for table in ('upcoming_items', 'recurring_schedules'):
+        for action in ('INSERT', 'UPDATE OF account_id'):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS active_{table}_{action.split()[0]} BEFORE {action} ON {table}
+                WHEN EXISTS (SELECT 1 FROM accounts WHERE id=NEW.account_id AND active=0)
+                BEGIN SELECT RAISE(ABORT,'Choose an active account'); END""")
 
 
 def _add_upcoming_items(connection):
@@ -227,7 +269,7 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
         version = _web_schema_version(connection)
-        if version in (2, 3, 4, 5, 6, 7):
+        if version in (2, 3, 4, 5, 6, 7, 8):
             _upgrade_web_database(connection, version)
             return False
         if version == WEB_SCHEMA_VERSION:
@@ -250,7 +292,7 @@ def initialize_web_database(cash, database_path=WEB_DATABASE_PATH):
         connection.execute("INSERT INTO accounts (name, balance) VALUES ('Cash', ?)", (cash,))
         _add_ledger_foundation(connection, inferred=False)
         _add_upcoming_items(connection)
-        _enable_transfers(connection)
+        _enable_account_management(connection)
     return True
 
 
@@ -261,10 +303,10 @@ def connect_web_database(database_path=WEB_DATABASE_PATH):
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         version = _web_schema_version(connection)
-        if version in (2, 3, 4, 5, 6, 7):
+        if version in (2, 3, 4, 5, 6, 7, 8):
             with _transaction_edit(connection):
                 version = _web_schema_version(connection)
-                if version in (2, 3, 4, 5, 6, 7):
+                if version in (2, 3, 4, 5, 6, 7, 8):
                     _upgrade_web_database(connection, version)
             version = _web_schema_version(connection)
         if version != WEB_SCHEMA_VERSION:
@@ -517,7 +559,7 @@ def get_web_accounts(connection, *, include_uuid=False):
     return connection.execute(f"""
         SELECT id, name, balance, kind{uuid_column}
         FROM accounts
-        WHERE kind = 'personal'
+        WHERE kind = 'personal' AND active=1
         ORDER BY id
         """).fetchall()
 
@@ -526,9 +568,24 @@ def get_total_balance(connection):
     balances = connection.execute("""
         SELECT balance
         FROM accounts
-        WHERE kind = 'personal'
+        WHERE kind = 'personal' AND active=1
         """)
     return sum(balance for (balance,) in balances)
+
+
+def account_details(db):
+    rows = db.execute("""
+        SELECT a.id, uuid, name, balance, description, category, is_cash, active, needs_review,
+               (SELECT count(*) FROM upcoming_items WHERE account_id=a.id AND status='pending'),
+               (SELECT count(*) FROM recurring_schedules WHERE account_id=a.id AND status!='ended')
+        FROM accounts a WHERE kind='personal' ORDER BY a.id
+    """)
+    return [
+        dict(id=str(key), uuid=uid, name=name, balance=str(balance), description=description,
+             category='cash' if cash else category, kind='personal', active=bool(active),
+             needs_review=bool(review), pending=pending, schedules=schedules)
+        for key, uid, name, balance, description, category, cash, active, review, pending, schedules in rows
+    ]
 
 
 def get_period_report(connection, year=None, month=None):
@@ -589,7 +646,6 @@ def get_period_report(connection, year=None, month=None):
         if month is None else [],
         "has_inferred_openings": inferred, "undated_count": undated_count,
     }
-
 
 def get_transaction_by_id(connection, transaction_id, *, deleted=False):
     condition = _transaction_filter(connection, deleted)
@@ -751,7 +807,7 @@ def _change_transaction_deletion(connection, transaction_id, *, deleted):
     return cursor.rowcount > 0
 
 
-def insert_account(connection, name, balance):
+def insert_account(connection, name, balance, category="other", description=""):
     name = name.strip()
     duplicate = connection.execute(
         """
@@ -770,8 +826,8 @@ def insert_account(connection, name, balance):
 
     if _web_schema_version(connection) == WEB_SCHEMA_VERSION:
         cursor = connection.execute(
-            "INSERT INTO accounts (name, balance, uuid, opening_balance, opening_date) VALUES (?, ?, ?, ?, ?)",
-            (name, balance, str(uuid4()), balance, ledger_today()),
+            "INSERT INTO accounts (name, balance, uuid, opening_balance, opening_date, category, description) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (name, balance, str(uuid4()), balance, ledger_today(), category, description),
         )
     else:
         cursor = connection.execute("INSERT INTO accounts (name, balance) VALUES (?, ?)", (name, balance))

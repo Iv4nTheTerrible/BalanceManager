@@ -176,6 +176,25 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/dashboard").json(), before)
         self.assertEqual(self.client.put(path, json=fields | {"amount": "9000"}).status_code, 204)
 
+    def test_account_edit_classification_and_cash_protection(self):
+        cash, bank, wallet = self.transfer_accounts()
+        accounts = "/api/accounts/"
+        with closing(database.connect_web_database(self.path)) as db, db:
+            db.execute("UPDATE accounts SET needs_review=1 WHERE is_cash=0")
+        self.assertEqual(self.client.post(accounts + "classify", json={bank: "bank"}).status_code, 204)
+        rows = self.client.get("/api/dashboard").json()["accounts"]
+        self.assertEqual([a["category"] for a in rows], ["cash", "bank", "other"])
+        self.assertFalse(any(a["needs_review"] for a in rows))
+        self.assertEqual(self.client.post(accounts + "classify", json={bank: "wallet"}).status_code, 409)
+        self.assertEqual(self.client.put(accounts + cash, json={"name":"Pocket"}).status_code, 204)
+        self.assertEqual(self.client.put(accounts + cash, json={"name":"Pocket","category":"bank"}).status_code, 409)
+        self.assertEqual(self.client.put(accounts + wallet, json={"name":"pocket"}).status_code, 409)
+        edit = {"name": "Reserve", "category": "savings", "description": "Rainy day"}
+        self.assertEqual(self.client.put(accounts + bank, json=edit).status_code, 204)
+        updated = self.client.get("/api/dashboard").json()["accounts"][1]
+        self.assertEqual([updated[k] for k in edit], list(edit.values()))
+        self.assertEqual(updated["uuid"], rows[1]["uuid"])
+
     def test_empty_dashboard_and_default_date(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)

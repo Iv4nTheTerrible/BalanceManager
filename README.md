@@ -76,7 +76,7 @@ python -m uvicorn web_app:app --host 127.0.0.1
 
 Open [BalanceManager](http://127.0.0.1:8000) to view the total and add transactions.
 Choose **In** for money received or **Out** for money spent.
-Choose **For others** to log a payment made with someone else's money. It
+Choose **Others** to log a payment made with someone else's money. It
 appears in **Recent transactions** and **Transactions** and leaves your total unchanged. On startup,
 existing entries from **Payments for others** move to this category.
 

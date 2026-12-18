@@ -35,7 +35,7 @@ class Transaction {
   String get typeLabel => switch (kind) {
     'expense' => 'Out',
     'income' => 'In',
-    _ => 'For others',
+    _ => 'Others',
   };
   String get label => description.isEmpty ? typeLabel : description;
   String get signedAmount =>

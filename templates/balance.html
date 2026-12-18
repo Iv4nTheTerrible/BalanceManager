@@ -60,7 +60,7 @@
                         <tr>
                             <td>{{ date }}</td>
                             <td>{{ description or '—' }}</td>
-                            <td>{{ 'For others' if kind == 'for_others' else account_name }}</td>
+                            <td>{{ 'Others' if kind == 'for_others' else account_name }}</td>
                             <td class="transaction-amount">{{ '−' if kind == 'expense' else '+' if kind == 'income' else '' }}¥{{ '{:,}'.format(amount) }}</td>
                         </tr>
                     {% endfor %}

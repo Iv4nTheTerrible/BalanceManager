@@ -227,7 +227,7 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(dashboard["transactions"], [payment])
         classic = self.client.get("/classic").text
         self.assertIn('>¥600</td>', classic)
-        self.assertIn('>For others</td>', classic)
+        self.assertIn('>Others</td>', classic)
 
         path = f'/api/transactions/{payment["id"]}'
         edited = self.client.put(path, json=fields | {"amount": "800", "account_id": None})

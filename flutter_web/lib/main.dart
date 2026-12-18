@@ -801,10 +801,7 @@ class _EntryFormState extends State<EntryForm> {
                   segments: const [
                     ButtonSegment(value: 'income', label: Text('In')),
                     ButtonSegment(value: 'expense', label: Text('Out')),
-                    ButtonSegment(
-                      value: 'for_others',
-                      label: Text('For others'),
-                    ),
+                    ButtonSegment(value: 'for_others', label: Text('Others')),
                   ],
                   selected: {kind},
                   onSelectionChanged: saving

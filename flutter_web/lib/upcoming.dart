@@ -394,8 +394,8 @@ class _UpcomingFormState extends State<UpcomingForm> {
 
   Future<void> pickDate(TextEditingController field) async {
     final today = DateTime.parse(widget.data.today);
-    final first = DateTime(1);
-    final last = widget.confirming ? today : DateTime(9999, 12, 31);
+    final first = DateTime(1900);
+    final last = widget.confirming ? today : lastLedgerDate(widget.data.today);
     final typed = DateTime.tryParse(field.text);
     final selected = await showDatePicker(
       context: context,
@@ -412,8 +412,26 @@ class _UpcomingFormState extends State<UpcomingForm> {
 
   Future<void> save() async {
     if (saving) return;
-    if (repeat != 'never' && ending == 'count' && count.text.trim().isEmpty) {
-      setState(() => errors = {'occurrence_limit': 'Enter a count.'});
+    final invalid = dateError(
+      date.text,
+      widget.data.today,
+      actual: widget.confirming,
+    );
+    final invalidEnd = repeat != 'never' && ending == 'date'
+        ? dateError(end.text, widget.data.today)
+        : null;
+    if (invalid != null ||
+        invalidEnd != null ||
+        (repeat != 'never' && ending == 'count' && count.text.trim().isEmpty)) {
+      setState(
+        () => errors = {
+          if (invalid != null)
+            (widget.confirming ? 'actual_date' : 'due_date'): invalid,
+          if (invalidEnd != null) 'end_date': invalidEnd,
+          if (ending == 'count' && count.text.trim().isEmpty)
+            'occurrence_limit': 'Enter a count.',
+        },
+      );
       return;
     }
     setState(() {

@@ -111,6 +111,9 @@ catches up missed dates without posting money. Skips count toward a schedule's
 limit. Paused dates do not. Use **Recurring** to edit, pause, resume or end a
 schedule. Individual edits survive schedule changes and pauses.
 
+Dates run from January 1, 1900 through December 31 ten years beyond the current
+year in Japan. Confirmations accept actual dates through today.
+
 Use the sun or moon button in the header to switch between light and dark mode.
 
 FastAPI serves the Flutter build and the JSON API from the same local address.

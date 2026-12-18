@@ -33,7 +33,7 @@
                     </div>
                     <div class="field">
                         <label for="date">Date</label>
-                        <input id="date" name="date" type="date" required value="{{ values.date }}"
+                        <input id="date" name="date" type="date" min="1900-01-01" max="{{ max_year }}-12-31" required value="{{ values.date }}"
                                {% if errors.date %}aria-invalid="true" aria-describedby="date-error"{% endif %}>
                         {% if errors.date %}<p class="field-error" id="date-error" role="alert">{{ errors.date }}</p>{% endif %}
                     </div>

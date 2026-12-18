@@ -82,9 +82,14 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual([i["due_date"] for i in items], ["2027-01-15", "2027-01-29"])
 
     @patch("web_app.ledger_today", return_value="2026-12-18")
-    def test_repeat_validation(self, clock):
+    def test_calendar_bounds_and_repeat_validation(self, clock):
         fields = {"kind": "expense", "due_date": "2026-12-18"}
-        for bad in ({"interval": "0"}, {"occurrence_limit": "-1"}, {"end_date": "2026-12-17"}):
+        for day in ("1899-12-31", "2037-01-01", "1000-05-11"):
+            self.assertEqual(self.client.post("/api/upcoming", json=fields | {"due_date": day}).status_code, 422)
+            self.assertEqual(self.expense(date=day).status_code, 422)
+        for day in ("1900-01-01", "2036-12-31"):
+            self.assertEqual(self.client.post("/api/upcoming", json=fields | {"due_date": day}).status_code, 204)
+        for bad in ({"interval": "0"}, {"occurrence_limit": "-1"}, {"end_date": "2037-01-01"}):
             self.assertEqual(self.client.post("/api/upcoming", json=fields | {"frequency": "day"} | bad).status_code, 422)
 
     @patch("web_app.ledger_today", return_value="2026-12-18")

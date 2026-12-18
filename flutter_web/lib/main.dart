@@ -760,6 +760,13 @@ class _EntryFormState extends State<EntryForm> {
 
   Future<void> save() async {
     if (saving) return;
+    if (!widget.accountMode && widget.transaction?.date != date.text) {
+      final error = dateError(date.text, widget.data.today);
+      if (error != null) {
+        setState(() => errors = {'date': error});
+        return;
+      }
+    }
     final onSaved = widget.onSaved;
     setState(() {
       saving = true;
@@ -819,8 +826,8 @@ class _EntryFormState extends State<EntryForm> {
   }
 
   Future<void> pickDate() async {
-    final firstDate = DateTime(1);
-    final lastDate = DateTime(9999, 12, 31);
+    final firstDate = DateTime(1900);
+    final lastDate = lastLedgerDate(widget.data.today);
     final typed = DateTime.tryParse(date.text);
     final selected = await showDatePicker(
       context: context,

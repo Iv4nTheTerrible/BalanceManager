@@ -280,3 +280,21 @@ String yen(String amount) {
   );
   return '${negative ? '−' : ''}¥$grouped';
 }
+
+DateTime lastLedgerDate(String today) =>
+    DateTime(DateTime.parse(today).year + 10, 12, 31);
+
+String? dateError(String input, String today, {bool actual = false}) {
+  if (actual && input.trim().isEmpty) return null;
+  final value = DateTime.tryParse(input);
+  final max = actual
+      ? today
+      : lastLedgerDate(today).toIso8601String().split('T').first;
+  if (value == null ||
+      value.toIso8601String().split('T').first != input ||
+      input.compareTo('1900-01-01') < 0 ||
+      input.compareTo(max) > 0) {
+    return 'Use YYYY-MM-DD from 1900-01-01 to $max.';
+  }
+  return null;
+}

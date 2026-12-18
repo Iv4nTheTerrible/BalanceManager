@@ -80,7 +80,8 @@ class ConfirmationFields(BaseModel):
 
 def valid_date(value):
     try:
-        return date.fromisoformat(value).isoformat() == value
+        day = date.fromisoformat(value)
+        return day.isoformat() == value and 1900 <= day.year <= int(ledger_today()[:4]) + 10
     except ValueError:
         return False
 
@@ -437,6 +438,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
                 "accounts": accounts,
                 "transactions": transactions,
                 "values": values,
+                "max_year": int(ledger_today()[:4]) + 10,
                 "errors": errors or {},
             },
             status_code=status_code,

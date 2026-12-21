@@ -1,0 +1,26 @@
+name: balance_manager_web
+description: The Flutter browser client for BalanceManager.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.6.0
+  web: ^1.1.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/fonts/roboto_license.txt
+  fonts:
+    - family: BalanceManager Roboto
+      fonts:
+        - asset: assets/fonts/roboto-regular.ttf
+        - asset: assets/fonts/roboto-medium.ttf
+          weight: 500
+        - asset: assets/fonts/roboto-bold.ttf
+          weight: 700

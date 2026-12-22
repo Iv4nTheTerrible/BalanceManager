@@ -9,14 +9,24 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   http: ^1.6.0
   web: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
 
 flutter:
   uses-material-design: true
   assets:
     - assets/fonts/roboto_license.txt
+    - assets/fonts/OFL.txt
   fonts:
+    - family: Noto Sans JP
+      fonts:
+        - asset: assets/fonts/NotoSansJP-VariableFont_wght.ttf
     - family: BalanceManager Roboto
       fonts:
         - asset: assets/fonts/roboto-regular.ttf

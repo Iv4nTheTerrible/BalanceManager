@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -5,7 +6,7 @@ import 'package:http/http.dart' as http;
 class Account {
   Account(Map<String, dynamic> data)
     : id = data['id'] as String,
-      name = data['name'] as String,
+      _name = data['name'] as String,
       category = data['category'] as String? ?? 'other',
       description = data['description'] as String? ?? '',
       active = data['active'] as bool? ?? true,
@@ -19,7 +20,9 @@ class Account {
   final int pending, schedules;
 
   final String id;
-  final String name;
+  final String _name;
+  String get name => accountLabel(_name);
+  String get storedName => _name;
   final String balance;
 }
 
@@ -51,19 +54,21 @@ class Transaction {
   late final day = date.split(' ').first.replaceAll('/', '-');
   bool get readOnly => locked || kind == 'adjustment';
   String get details => [
-    if (deleted) 'Trash',
-    if (locked) 'Inactive account',
+    if (deleted) tr('Trash'),
+    if (locked) tr('Inactive account'),
     if (paymentMode == 'split')
-      'Split: $account ${yen((BigInt.parse(amount) - BigInt.parse(secondAmount!)).toString())} + $secondName ${yen(secondAmount!)}'
+      '${isJapanese ? '分割払い' : 'Split'}: ${accountLabel(account ?? '')} ${yen((BigInt.parse(amount) - BigInt.parse(secondAmount!)).toString())} + ${accountLabel(secondName ?? '')} ${yen(secondAmount!)}'
     else if (paymentMode == 'transfer')
-      'Transfer ${yen(secondAmount!)} from $secondName to $account, then pay from $account'
+      isJapanese
+          ? '${accountLabel(secondName ?? '')}から${accountLabel(account ?? '')}に${yen(secondAmount!)}振替後に支払い'
+          : 'Transfer ${yen(secondAmount!)} from $secondName to $account, then pay from $account'
     else if (movement != null)
       route
     else
-      account ?? typeLabel,
-    date,
+      account == null ? tr(typeLabel) : accountLabel(account!),
+    displayDate(date),
     if (before != null)
-      '${yen(before!)} to ${yen((BigInt.parse(before!) + BigInt.parse(amount)).toString())}',
+      '${yen(before!)} → ${yen((BigInt.parse(before!) + BigInt.parse(amount)).toString())}',
   ].join(' \u00b7 ');
   final String description;
   final String? account;
@@ -80,9 +85,12 @@ class Transaction {
     _ => 'Others',
   };
   String get label => movement == null && kind != 'adjustment'
-      ? (description.isEmpty ? typeLabel : description)
-      : (description.isEmpty ? typeLabel : '$typeLabel - $description');
-  String get route => '$account \u2192 $destination';
+      ? (description.isEmpty ? tr(typeLabel) : description)
+      : (description.isEmpty
+            ? tr(typeLabel)
+            : '${tr(typeLabel)} - $description');
+  String get route =>
+      '${accountLabel(account ?? '')} → ${accountLabel(destination ?? '')}';
   String get signedAmount =>
       '${kind == 'expense'
           ? '−'
@@ -185,14 +193,14 @@ class LedgerApi {
   Future<Map<String, dynamic>> readData(String path) async {
     final response = await http.get(Uri.base.resolve('/api/$path'));
     if (response.statusCode != 200)
-      throw const FormatException('Could not load data.');
+      throw FormatException(tr('Could not load data.'));
     return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
   }
 
   Future<UpcomingData> loadUpcoming() async {
     final response = await http.get(Uri.base.resolve('/api/upcoming'));
     if (response.statusCode != 200) {
-      throw const FormatException('Could not load upcoming items.');
+      throw FormatException(tr('Could not load upcoming items.'));
     }
     return UpcomingData(
       jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
@@ -210,7 +218,7 @@ class LedgerApi {
         );
     final response = await http.get(uri);
     if (response.statusCode != 200) {
-      throw const FormatException('Could not load the report.');
+      throw FormatException(tr('Could not load the report.'));
     }
     return LedgerReport(
       jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
@@ -229,7 +237,7 @@ class LedgerApi {
           ),
     );
     if (response.statusCode != 200) {
-      throw const FormatException('Could not load BalanceManager.');
+      throw FormatException(tr('Could not load BalanceManager.'));
     }
     return Ledger(
       jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
@@ -254,7 +262,11 @@ class LedgerApi {
     if (response.statusCode == 422) {
       final data = jsonDecode(utf8.decode(response.bodyBytes));
       if (data is Map<String, dynamic> && data['errors'] is Map) {
-        throw SaveError(Map<String, String>.from(data['errors'] as Map));
+        throw SaveError(
+          Map<String, String>.from(
+            data['errors'] as Map,
+          ).map((key, value) => MapEntry(key, serverText(value))),
+        );
       }
     }
     if (response.statusCode == 404 ||
@@ -264,10 +276,10 @@ class LedgerApi {
       if (data is Map<String, dynamic> && data['review'] is Map)
         throw FundingReview(data['review']);
       if (data is Map<String, dynamic> && data['detail'] is String) {
-        throw SaveError({'transaction': data['detail'] as String});
+        throw SaveError({'transaction': serverText(data['detail'] as String)});
       }
     }
-    throw const FormatException('Could not save.');
+    throw FormatException(tr('Could not save.'));
   }
 }
 
@@ -328,10 +340,21 @@ class UpcomingItem {
   final int? limit;
   bool get isSchedule => frequency != null;
   bool get recurring => scheduleId != null;
-  String get cadence =>
-      interval == 1 ? 'Every $frequency' : 'Every $interval ${frequency}s';
+  String get cadence {
+    if (isJapanese) {
+      final unit = {
+        'day': '日',
+        'week': '週',
+        'month': 'か月',
+        'year': '年',
+      }[frequency];
+      if (interval == 1) return frequency == 'month' ? '毎月' : '毎$unit';
+      return '$interval$unitごと';
+    }
+    return interval == 1 ? 'Every $frequency' : 'Every $interval ${frequency}s';
+  }
 
-  String get direction => kind == 'income' ? 'In' : 'Out';
+  String get direction => kind == 'income' ? tr('In') : tr('Out');
   String get label => description.isEmpty ? direction : description;
 }
 
@@ -358,7 +381,9 @@ String? dateError(String input, String today, {bool actual = false}) {
       value.toIso8601String().split('T').first != input ||
       input.compareTo('1900-01-01') < 0 ||
       input.compareTo(max) > 0) {
-    return 'Use YYYY-MM-DD from 1900-01-01 to $max.';
+    return (isJapanese
+        ? '1900-01-01から$maxまでの日付を年-月-日の形式で入力してください。'
+        : 'Use YYYY-MM-DD from 1900-01-01 to $max.');
   }
   return null;
 }

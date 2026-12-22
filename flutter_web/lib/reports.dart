@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'package:flutter/material.dart';
 
 import 'ledger.dart';
@@ -65,8 +66,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     future: report,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
-        return const Center(
-          child: CircularProgressIndicator(semanticsLabel: 'Loading report'),
+        return Center(
+          child: CircularProgressIndicator(
+            semanticsLabel: tr('Loading report'),
+          ),
         );
       }
       if (snapshot.hasError) {
@@ -74,10 +77,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Could not load the report.'),
+              Text(tr('Could not load the report.')),
               TextButton(
                 onPressed: () => setState(load),
-                child: const Text('Retry'),
+                child: Text(tr('Retry')),
               ),
             ],
           ),
@@ -100,15 +103,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
               Semantics(
                 header: true,
                 child: Text(
-                  'Reports',
+                  tr('Reports'),
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ),
               SegmentedButton<bool>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: true, label: Text('Monthly')),
-                  ButtonSegment(value: false, label: Text('Annual')),
+                segments: [
+                  ButtonSegment(value: true, label: Text(tr('Monthly'))),
+                  ButtonSegment(value: false, label: Text(tr('Annual'))),
                 ],
                 selected: {isMonthly},
                 onSelectionChanged: (choice) {
@@ -135,7 +138,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
           Row(
             children: [
               IconButton(
-                tooltip: 'Previous ${isMonthly ? 'month' : 'year'}',
+                tooltip: isJapanese
+                    ? (isMonthly ? '前月' : '前年')
+                    : 'Previous ${isMonthly ? 'month' : 'year'}',
                 onPressed: data.year == 1 && (!isMonthly || data.month == 1)
                     ? null
                     : () => movePeriod(data, -1),
@@ -153,13 +158,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ),
                     if (data.inProgress)
                       Text(
-                        'In progress · through ${dateLabels.formatShortDate(data.through)}',
+                        (isJapanese
+                            ? '${dateLabels.formatShortDate(data.through)}時点'
+                            : 'In progress · through ${dateLabels.formatShortDate(data.through)}'),
                       ),
                   ],
                 ),
               ),
               IconButton(
-                tooltip: 'Next ${isMonthly ? 'month' : 'year'}',
+                tooltip: isJapanese
+                    ? (isMonthly ? '翌月' : '翌年')
+                    : 'Next ${isMonthly ? 'month' : 'year'}',
                 onPressed: data.atCurrentPeriod
                     ? null
                     : () => movePeriod(data, 1),
@@ -176,17 +185,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
           if (data.inferredOpenings || data.undatedCount > 0) ...[
             const SizedBox(height: 16),
             if (data.inferredOpenings)
-              const Text(
-                'Some opening balances were inferred from earlier records.',
+              Text(
+                tr('Some opening balances were inferred from earlier records.'),
               ),
             if (data.undatedCount > 0)
               Text(
-                '${data.undatedCount} ledger entries have unreadable dates and are excluded from dated totals.',
+                (isJapanese
+                    ? '日付が不明な${data.undatedCount}件は期間別の集計から除外しています。'
+                    : '${data.undatedCount} ledger entries have unreadable dates and are excluded from dated totals.'),
               ),
           ],
           if (!isMonthly) ...[
             const SizedBox(height: 24),
-            Text('By month', style: Theme.of(context).textTheme.titleLarge),
+            Text(tr('By month'), style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
             for (final row in data.months)
               Card.outlined(
@@ -196,9 +207,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     dateLabels.formatMonthYear(DateTime(data.year, row.month)),
                   ),
                   subtitle: Text(
-                    'In ${yen(row.totals.inflow)}  ·  Out ${yen(row.totals.outflow)}'
-                    '\nAdjustments ${yen(row.totals.adjustments)}'
-                    '\nStatus changes ${yen(row.totals.statusChange)}',
+                    '${tr("In")} ${yen(row.totals.inflow)}  ·  ${tr("Out")} ${yen(row.totals.outflow)}'
+                    '\n${tr("Adjustments")} ${yen(row.totals.adjustments)}'
+                    '\n${tr("Account status changes")} ${yen(row.totals.statusChange)}',
                   ),
                   trailing: Text(
                     yen(row.totals.net),
@@ -227,14 +238,14 @@ class SummaryFigures extends StatelessWidget {
           : (constraints.maxWidth >= 280 ? 2 : 1);
       final width = (constraints.maxWidth - gap * (count - 1)) / count;
       final figures = {
-        'Opening balance': data.openingBalance,
-        'Closing balance': data.closingBalance,
-        'Net cash flow': data.totals.net,
-        'In': data.totals.inflow,
-        'Out': data.totals.outflow,
-        'New account balances': data.totals.opened,
-        'Adjustments': data.totals.adjustments,
-        'Account status changes': data.totals.statusChange,
+        tr('Opening balance'): data.openingBalance,
+        tr('Closing balance'): data.closingBalance,
+        tr('Net cash flow'): data.totals.net,
+        tr('In'): data.totals.inflow,
+        tr('Out'): data.totals.outflow,
+        tr('New account balances'): data.totals.opened,
+        tr('Adjustments'): data.totals.adjustments,
+        tr('Account status changes'): data.totals.statusChange,
       };
       return Wrap(
         spacing: gap,
@@ -294,16 +305,16 @@ class _AverageState extends State<ExpenseAverages> {
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 10,
               children: [
-                Text('Expense averages', style: theme.textTheme.titleLarge),
+                Text(tr('Expense averages'), style: theme.textTheme.titleLarge),
                 DropdownButton<String>(
                   value: period,
                   items: [
-                    for (final e in const {
-                      '30d': 'Last 30 days',
-                      '3': 'Last 3 months',
-                      '6': 'Last 6 months',
-                      '12': 'Last year',
-                      'all': 'All history',
+                    for (final e in {
+                      '30d': tr('Last 30 days'),
+                      '3': tr('Last 3 months'),
+                      '6': tr('Last 6 months'),
+                      '12': tr('Last year'),
+                      'all': tr('All history'),
                     }.entries)
                       DropdownMenuItem(value: e.key, child: Text(e.value)),
                   ],
@@ -320,18 +331,20 @@ class _AverageState extends State<ExpenseAverages> {
                 if (s.hasError)
                   return TextButton(
                     onPressed: () => setState(() => values = load()),
-                    child: const Text('Could not load averages. Retry'),
+                    child: Text(tr('Could not load averages. Retry')),
                   );
                 if (s.connectionState != ConnectionState.done)
                   return const LinearProgressIndicator();
                 final d = s.requireData;
                 if (d['days'] == 0)
-                  return const Text('No recorded expenses yet.');
+                  return Text(tr('No recorded expenses yet.'));
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      "Out only · ${d['start']} to ${d['through']} · Includes zero-spend days",
+                      (isJapanese
+                          ? "${d['start']}〜${d['through']}（支出のない日も含む）"
+                          : "Out only · ${d['start']} to ${d['through']} · Includes zero-spend days"),
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 14),
@@ -339,10 +352,10 @@ class _AverageState extends State<ExpenseAverages> {
                       spacing: 36,
                       runSpacing: 14,
                       children: [
-                        for (final e in const {
-                          'daily': 'Daily',
-                          'weekly': 'Weekly',
-                          'monthly': 'Monthly (30 days)',
+                        for (final e in {
+                          'daily': tr('Daily'),
+                          'weekly': tr('Weekly'),
+                          'monthly': tr('Monthly (30 days)'),
                         }.entries)
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,

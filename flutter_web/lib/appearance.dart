@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'package:flutter/material.dart';
 
 enum Scene {
@@ -86,7 +87,8 @@ ThemeData ledgerTheme(Brightness brightness, Scene scene, Color plain) {
         );
   final theme = ThemeData(
     colorScheme: scheme,
-    fontFamily: 'BalanceManager Roboto',
+    fontFamily: isJapanese ? 'Noto Sans JP' : 'BalanceManager Roboto',
+    fontFamilyFallback: const ['Noto Sans JP'],
     scaffoldBackgroundColor: page,
   );
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
@@ -134,7 +136,10 @@ ThemeData ledgerTheme(Brightness brightness, Scene scene, Color plain) {
       style: FilledButton.styleFrom(
         minimumSize: const Size(64, 44),
         shape: shape,
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        textStyle: theme.textTheme.labelLarge!.copyWith(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(

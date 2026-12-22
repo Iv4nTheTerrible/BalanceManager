@@ -1,16 +1,40 @@
 # BalanceManager
 
-自分のお金を管理するために作った家計簿アプリです。日々の支出を振り返り、次の支払いに備えて、あといくら使えるかを確認できます。
+[English](README.en.md)
 
-BalanceManager is a school project built with Flutter Web, FastAPI and SQLite.
-It tracks spending in Japanese yen and keeps upcoming payments separate from
-the current balance until you confirm them. The current app interface is in English.
+自分のお金をもっと管理しやすくしたいと思い、学校の制作課題として開発した家計簿アプリです。日々の支出を振り返り、買い物の前に残高と次の支払い予定を確認できます。
 
-## Run locally
+## 使い方
 
-Use Python 3.11 or newer and the Flutter SDK with Dart 3.10 or newer.
-From the repository root, create a virtual environment and initialize a sample
-ledger. These commands use PowerShell.
+ホームの「取引を入力」で種類を選び、金額と日付を入力して「登録する」を押します。金額は1円単位です。メモには「昼食」「電車代」など、後で検索しやすい言葉を入れておくと便利です。
+
+| 種類 | 使い方 |
+| --- | --- |
+| 収入 | 給料など、受け取った金額を口座に加えます。 |
+| 支出 | 買い物など、支払った金額を口座から差し引きます。 |
+| 振替 | 自分の口座間でお金を移します。合計残高は変わりません。口座が2つ以上必要です。 |
+| 記録のみ | 預かったお金での支払いなど、自分の残高に反映しない取引を残します。 |
+
+左上のメニューから、次の画面を開けます。
+
+- **取引履歴**　メモや口座、期間、金額で絞り込めます。削除した取引はゴミ箱から復元できます。
+- **口座**　現金と銀行口座を分けて管理できます。実際の残高に合わせて調整する場合は、理由も記録します。
+- **入出金予定**　毎月の携帯料金などを登録できます。予定の登録だけでは残高は変わりません。支払ったら金額を確定します。
+- **貯金目標**　目標金額と積み立てに使う口座を設定します。積み立てた分も合計残高に含まれます。
+- **レポート**　月別・年別の収支や、一定期間の平均支出を確認できます。
+- **設定**　「言語 / Language」で日本語と英語を切り替えられます。初期表示は日本語です。選んだ言語はブラウザに保存されます。
+
+## 展示パネルの例を試す
+
+現金30,000円で始め、昼食800円、電車代400円、書籍1,800円を「支出」として登録します。合計残高は27,000円になります。次に、携帯料金3,000円を「入出金予定」に登録します。予定の段階では27,000円のままです。支払いを確定すると24,000円になります。
+
+## 起動方法
+
+画面にはFlutter Web、サーバーにはPythonとFastAPI、データの保存にはSQLiteを使っています。Python 3.11以降とFlutter SDK（Dart 3.10以降を含むもの）を用意してください。
+
+以下はWindowsのPowerShellで、リポジトリのルートから実行する例です。
+
+### 1. Pythonの環境とデータベースを準備する
 
 ```powershell
 python -m venv .venv
@@ -19,11 +43,9 @@ python -m pip install -r requirements-web.txt
 python -m database --init-web --cash 30000
 ```
 
-This creates a local Cash account with ¥30,000. Running setup again keeps existing
-balances. The SQLite file stays on your computer and is excluded from Git.
+初回は「現金」の開始残高を指定します。すでにデータベースがある場合、このコマンドを再実行しても残高は初期化されません。
 
-
-With the Flutter SDK on your path, build the browser UI and start FastAPI:
+### 2. 画面をビルドしてサーバーを起動する
 
 ```powershell
 Push-Location flutter_web
@@ -33,114 +55,23 @@ Pop-Location
 python -m uvicorn web_app:app --host 127.0.0.1
 ```
 
-Open [BalanceManager](http://127.0.0.1:8000) to view the total and add transactions.
-Use the menu in the upper-left corner to switch pages. The current page title
-and theme switch stay visible on small screens.
+ブラウザで [BalanceManager](http://127.0.0.1:8000/) を開きます。終了するときはPowerShellで Ctrl+C を押します。次回からは仮想環境を有効にし、サーバーの起動コマンドだけを実行します。画面のコードを変更した場合は再ビルドしてください。
 
-Choose **In** for money received or **Out** for money spent.
-Choose **Others** to log a payment made with someone else's money. It
-appears in **Recent transactions** and **Transactions** and leaves your total unchanged. On startup,
-existing entries from **Payments for others** move to this category.
+英語の簡易画面が表示される場合は、Flutterのビルドが完了したことを確認してサーバーを再起動してください。簡易画面は [/classic](http://127.0.0.1:8000/classic) からも開けます。
 
-Choose **Transfer** to move whole yen between two different accounts.
-The source must have sufficient funds. Moving money into Cash appears as
-**Withdraw** and moving money out of Cash appears as **Deposit**. Each
-movement appears once and leaves your total, income and spending unchanged.
-Editing, moving to Trash and restoring recalculate both sides together. If
-a reversal would overdraw an account, the app identifies that account and
-keeps the movement unchanged.
+## データの保存
 
-**Recent transactions** shows the 10 most recently added entries outside Trash,
-ordered by when they were added. The date you enter can be earlier or later
-than the other dates in the list.
+取引はサーバーを起動したパソコンの `balance_manager_v2.db` に保存されます。個人の取引データはGitの管理対象外です。バックアップを取るときは、サーバーを停止してからこのファイルをコピーしてください。
 
-Open **Accounts** to add a bank account, digital wallet, savings account or
-other account. The starting balance defaults to zero. The first visit after
-upgrading offers a one-time review of existing accounts. Skip or leave a type
-blank to use Other. Cash can be renamed but stays active with its original role.
-
-Use an account's three-dot menu to edit details, adjust its balance or open
-**History**. History opens Transactions with **All** selected, including Trash
-and both directions of transfers. Combine description, account, type, date and
-amount filters. Ranges include both endpoints and amounts use absolute yen.
-The default order is newest transaction date first.
-
-**Adjust balance** records the difference between the current and actual balance
-with a required reason and today's date in Japan. Corrections require a new
-adjustment. Backdated entries may overlap a later adjustment. Review the warning
-before choosing **Save anyway**. Reports show adjustments and account status
-changes separately from income, spending and net cash flow.
-
-**Deactivate** excludes the account from the total immediately and clears its
-assignments on pending items and recurring schedules. Existing transactions
-remain searchable and read-only, including Trash and both sides of transfers.
-Reactivation includes the balance again and leaves cleared assignments empty.
-Reports use the account status on each date, preserving earlier periods.
-
-Use **Transactions** to edit or delete unlocked entries. Deleted entries move to
-**Trash** and their effect on the balance is reversed. Restoring an entry
-applies its balance change again. Choose **Delete permanently** in Trash and
-confirm to erase an entry from the ledger.
-
-On startup, FastAPI gives existing accounts and transactions stable UUIDs and
-infers opening balances from the saved account balances and active transactions.
-
-Open **Reports** for monthly and annual totals across your accounts. The report
-uses transaction dates and Japan calendar periods. It refreshes from the ledger
-each time you return to Reports, so correcting a date also updates past periods.
-
-Use **Upcoming** to schedule an **In** or **Out** with a due date. Leave the
-expected amount blank if you only know when it is due. Enter the actual amount
-and choose an account when confirming. A blank actual date uses today in Japan.
-
-**Repeat** defaults to **Never**. Choose a frequency for recurring items,
-with an optional end date or occurrence count. **Pending** shows overdue
-occurrences and the next 30 days, plus all one-time items. Opening Upcoming
-catches up missed dates without posting money. Skips count toward a schedule's
-limit. Paused dates do not. Use **Recurring** to edit, pause, resume or end a
-schedule. Individual edits survive schedule changes and pauses.
-
-Dates run from January 1, 1900 through December 31 ten years beyond the current
-year in Japan. Confirmations accept actual dates through today.
-
-Use the sun or moon button in the header to switch between light and dark mode.
-
-FastAPI serves the Flutter build and the JSON API from the same local address.
-The earlier browser page is available at `/classic` and opens by default when
-the Flutter build is missing.
-
-## Savings goals in Flutter
-
-Open **Goals** from the navigation menu and select **Add goal**. Enter a name,
-a target in whole yen and an optional deadline. Link one or more accounts
-and review the proposed allocation. A goal reserves money within those
-accounts. It does not change the total balance or create a transaction.
-
-- **Edit goal** sets the order in which accounts contribute to a shared goal.
-- **Account funding** sets each account's goal order and optional spending
-  buffer. The default allocates all available money until the targets are met.
-  Reordering affects future funding. Deactivating an account removes its links.
-- When spending exceeds unallocated money, select the savings to release or
-  use a second account. **Split payment** records two expense shares.
-  **Transfer first** records a real transfer followed by one expense.
-  History shows a single purchase and handles edits and Trash as a group.
-- Fully funded goals keep their reservations until you complete them.
-  On an active goal, select **Record purchase** or **⋮ → Complete goal**.
-  Review the price, date and payment
-  account to record an Out transaction and complete the goal together.
-  Turn off **Record expense** if you already entered the purchase.
-  Moving the linked purchase to Trash reopens the goal when safe.
-- Dated goals compare actual saving history with a separate Upcoming projection.
-  A missing amount or unresolved payment can make the projection uncertain.
-  Reports shows rolling Out averages. Monthly is a 30-day estimate.
-
-
-## Tests
-
-Run these commands from the repository root with the virtual environment active.
-Tests use temporary SQLite files.
+## テスト
 
 ```powershell
-python -m pip install httpx
+python -m pip install httpx==0.28.1
 python -m unittest discover -v
+Push-Location flutter_web
+flutter analyze
+flutter test
+Pop-Location
 ```
+
+Pythonのテストには一時データベースを使用します。Flutterのテストでは、日本語の表示と、言語を切り替えても取引内容や検索条件が変わらないことを確認します。

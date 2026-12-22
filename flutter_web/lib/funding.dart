@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'ledger.dart';
@@ -38,7 +39,7 @@ Future<bool> reviewedSave(
           if (data.containsKey('alternatives')) return SourceDialog(data);
           if (data.containsKey('choices')) return ReleaseDialog(data);
           return AlertDialog(
-            title: Text(data['title']),
+            title: Text(tr(data['title'])),
             scrollable: true,
             content: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -46,20 +47,20 @@ Future<bool> reviewedSave(
                 for (final line in data['lines'])
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Text(line),
+                    child: Text(serverText(line)),
                   ),
               ],
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
+                child: Text(tr('Cancel')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, <String, dynamic>{
                   'token': data['token'],
                 }),
-                child: const Text('Confirm'),
+                child: Text(tr('Confirm')),
               ),
             ],
           );
@@ -74,16 +75,16 @@ Future<bool> reviewedSave(
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Later balance adjustment'),
+          title: Text(tr('Later balance adjustment')),
           content: Text(warning),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save anyway'),
+              child: Text(tr('Save anyway')),
             ),
           ],
         ),
@@ -126,7 +127,7 @@ class _SourceState extends State<SourceDialog> {
                 : amount <= BigInt.parse(d['amount'])));
     return AlertDialog(
       scrollable: true,
-      title: const Text('Fund this purchase'),
+      title: Text(tr('Fund this purchase')),
       content: SizedBox(
         width: 400,
         child: Column(
@@ -134,30 +135,34 @@ class _SourceState extends State<SourceDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              "${d['source']} · ${yen(d['available'])} available outside goals",
+              (isJapanese
+                  ? "${accountLabel(d['source'])}・積立を除いた残高 ${yen(d['available'])}"
+                  : "${d['source']} · ${yen(d['available'])} available outside goals"),
             ),
             const SizedBox(height: 6),
             Text(
-              "Purchase ${yen(d['amount'])} · Shortfall ${yen(d['needed'])}",
+              (isJapanese
+                  ? "購入額 ${yen(d['amount'])}・不足額 ${yen(d['needed'])}"
+                  : "Purchase ${yen(d['amount'])} · Shortfall ${yen(d['needed'])}"),
             ),
             const SizedBox(height: 18),
             DropdownButtonFormField<String>(
               initialValue: mode,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Payment method'),
+              decoration: InputDecoration(labelText: tr('Payment method')),
               items: [
-                const DropdownMenuItem(
+                DropdownMenuItem(
                   value: 'single',
-                  child: Text('Use this account'),
+                  child: Text(tr('Use this account')),
                 ),
                 if (accounts.isNotEmpty) ...[
-                  const DropdownMenuItem(
+                  DropdownMenuItem(
                     value: 'split',
-                    child: Text('Split payment'),
+                    child: Text(tr('Split payment')),
                   ),
-                  const DropdownMenuItem(
+                  DropdownMenuItem(
                     value: 'transfer',
-                    child: Text('Transfer first'),
+                    child: Text(tr('Transfer first')),
                   ),
                 ],
               ],
@@ -165,18 +170,20 @@ class _SourceState extends State<SourceDialog> {
             ),
             const SizedBox(height: 12),
             if (mode == 'single')
-              const Text('Choose which savings to use if needed.')
+              Text(tr('Choose which savings to use if needed.'))
             else ...[
               DropdownButtonFormField<String>(
                 initialValue: other,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Second account'),
+                decoration: InputDecoration(labelText: tr('Second account')),
                 items: [
                   for (final a in accounts)
                     DropdownMenuItem<String>(
                       value: a['id'],
                       child: Text(
-                        "${a['name']} · ${yen(a['free'])} free",
+                        (isJapanese
+                            ? "${accountLabel(a['name'])}・利用可能額 ${yen(a['free'])}"
+                            : "${a['name']} · ${yen(a['free'])} free"),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -187,14 +194,16 @@ class _SourceState extends State<SourceDialog> {
               TextFormField(
                 initialValue: share,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'From second account (¥)',
+                decoration: InputDecoration(
+                  labelText: tr('From second account (¥)'),
                 ),
                 onChanged: (v) => setState(() => share = v),
               ),
               if (valid)
                 Text(
-                  "From ${d['source']} · ${yen((BigInt.parse(d['amount']) - amount!).toString())}",
+                  (isJapanese
+                      ? "${accountLabel(d['source'])}から ${yen((BigInt.parse(d['amount']) - amount!).toString())}"
+                      : "From ${d['source']} · ${yen((BigInt.parse(d['amount']) - amount!).toString())}"),
                 ),
             ],
           ],
@@ -203,7 +212,7 @@ class _SourceState extends State<SourceDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(tr('Cancel')),
         ),
         FilledButton(
           onPressed: !valid
@@ -212,7 +221,7 @@ class _SourceState extends State<SourceDialog> {
                   'mode': mode,
                   if (mode != 'single') ...{'other': other, 'share': share},
                 }),
-          child: const Text('Continue'),
+          child: Text(tr('Continue')),
         ),
       ],
     );
@@ -253,7 +262,7 @@ class _ReleaseState extends State<ReleaseDialog> {
     }
     return AlertDialog(
       scrollable: true,
-      title: const Text('Choose savings to use'),
+      title: Text(tr('Choose savings to use')),
       content: SizedBox(
         width: 390,
         child: Column(
@@ -262,7 +271,9 @@ class _ReleaseState extends State<ReleaseDialog> {
           children: [
             for (final a in choices) ...[
               Text(
-                "${a['name']} · Release exactly ${yen(a['needed'])}",
+                (isJapanese
+                    ? "${accountLabel(a['name'])}・取り崩す金額 ${yen(a['needed'])}"
+                    : "${a['name']} · Release exactly ${yen(a['needed'])}"),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               for (final l in a['links'])
@@ -272,7 +283,9 @@ class _ReleaseState extends State<ReleaseDialog> {
                     key: ValueKey(l['id']),
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
-                      labelText: "${l['name']} · ${yen(l['amount'])} saved",
+                      labelText: (isJapanese
+                          ? "${l['name']}・積立額 ${yen(l['amount'])}"
+                          : "${l['name']} · ${yen(l['amount'])} saved"),
                       hintText: '0',
                     ),
                     onChanged: (v) => setState(() {
@@ -290,7 +303,11 @@ class _ReleaseState extends State<ReleaseDialog> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   value: complete == e.key,
-                  title: Text('Complete goal · ${e.value}'),
+                  title: Text(
+                    (isJapanese
+                        ? '目標を完了・${e.value}'
+                        : 'Complete goal · ${e.value}'),
+                  ),
                   onChanged: (v) =>
                       setState(() => complete = v == true ? e.key : null),
                 ),
@@ -300,7 +317,7 @@ class _ReleaseState extends State<ReleaseDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(tr('Cancel')),
         ),
         FilledButton(
           onPressed: choices.every(valid)
@@ -309,7 +326,7 @@ class _ReleaseState extends State<ReleaseDialog> {
                   if (complete != null) 'complete': complete,
                 })
               : null,
-          child: const Text('Review'),
+          child: Text(tr('Review')),
         ),
       ],
     );

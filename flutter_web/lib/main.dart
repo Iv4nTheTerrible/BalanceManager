@@ -1,3 +1,5 @@
+import 'language.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'goals.dart';
 import 'funding.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +36,27 @@ class _BalanceManagerState extends State<BalanceManager> {
     }
   }
 
+  @override
+  void initState() {
+    super.initState();
+    isJapanese = read('language') != 'en';
+    setDocumentLanguage();
+  }
+
+  void setDocumentLanguage() {
+    web.document.documentElement?.setAttribute(
+      'lang',
+      isJapanese ? 'ja' : 'en',
+    );
+  }
+
+  void changeLanguage(bool japanese) {
+    update('language', japanese ? 'ja' : 'en', () {
+      isJapanese = japanese;
+      setDocumentLanguage();
+    });
+  }
+
   late bool dark = read('theme') != 'light';
   late Scene scene = Scene.values.asNameMap()[read('scene')] ?? Scene.fuji;
   late Color plain = Color(
@@ -53,6 +76,9 @@ class _BalanceManagerState extends State<BalanceManager> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'BalanceManager',
+    locale: Locale(isJapanese ? 'ja' : 'en'),
+    supportedLocales: [Locale('ja'), Locale('en')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     debugShowCheckedModeBanner: false,
     theme: ledgerTheme(Brightness.light, scene, plain),
     darkTheme: ledgerTheme(Brightness.dark, scene, plain),
@@ -60,6 +86,7 @@ class _BalanceManagerState extends State<BalanceManager> {
     home: LedgerScreen(
       onToggleTheme: toggleTheme,
       settings: AppearanceSettings(
+        onLanguage: changeLanguage,
         scene: scene,
         plain: plain,
         dark: dark,
@@ -195,22 +222,30 @@ class _LedgerScreenState extends State<LedgerScreen> {
           builder: (dialogContext) => AlertDialog(
             title: Text(
               permanent
-                  ? 'Permanently delete this transaction?'
-                  : 'Delete transaction?',
+                  ? tr('Permanently delete this transaction?')
+                  : tr('Delete transaction?'),
             ),
             content: Text(
               permanent
-                  ? '${transaction.label} · ${transaction.signedAmount} · ${transaction.date}\n\nThis will erase the entry from Trash.'
+                  ? (isJapanese
+                        ? '${transaction.label}・${transaction.signedAmount}・${transaction.date}\n\nゴミ箱から完全に削除します。'
+                        : '${transaction.label} · ${transaction.signedAmount} · ${transaction.date}\n\nThis will erase the entry from Trash.')
                   : transaction.movement != null
-                  ? 'Move ${transaction.label} (${transaction.route}, ${transaction.signedAmount}) to Trash and reverse both balances?'
+                  ? (isJapanese
+                        ? '「${transaction.label}」（${transaction.route}、${transaction.signedAmount}）をゴミ箱に移動し、両方の残高を元に戻しますか？'
+                        : 'Move ${transaction.label} (${transaction.route}, ${transaction.signedAmount}) to Trash and reverse both balances?')
                   : transaction.forOthers
-                  ? 'Move “${transaction.label}” to Trash?'
-                  : 'Move “${transaction.label}” to Trash and reverse its balance change?',
+                  ? (isJapanese
+                        ? '「${transaction.label}」をゴミ箱に移動しますか？'
+                        : 'Move “${transaction.label}” to Trash?')
+                  : (isJapanese
+                        ? '「${transaction.label}」をゴミ箱に移動し、残高を元に戻しますか？'
+                        : 'Move “${transaction.label}” to Trash and reverse its balance change?'),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Cancel'),
+                child: Text(tr('Cancel')),
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
@@ -224,7 +259,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
                         ).colorScheme.onError,
                       )
                     : null,
-                child: Text(permanent ? 'Delete permanently' : 'Delete'),
+                child: Text(
+                  permanent ? tr('Delete permanently') : tr('Delete'),
+                ),
               ),
             ],
           ),
@@ -242,19 +279,21 @@ class _LedgerScreenState extends State<LedgerScreen> {
       reload();
       notify(
         restore
-            ? 'Transaction restored.'
+            ? tr('Transaction restored.')
             : (permanent
-                  ? 'Transaction permanently deleted.'
-                  : 'Transaction moved to Trash.'),
+                  ? tr('Transaction permanently deleted.')
+                  : tr('Transaction moved to Trash.')),
       );
     } on SaveError catch (error) {
       if (permanent) reload();
       notify(
-        error.fields['transaction'] ?? 'Could not update the transaction.',
+        error.fields['transaction'] ?? tr('Could not update the transaction.'),
       );
     } catch (_) {
       notify(
-        'Could not confirm the change. Check your transactions before trying again.',
+        tr(
+          'Could not confirm the change. Check your transactions before trying again.',
+        ),
       );
     } finally {
       changingDeletion = false;
@@ -298,7 +337,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
                     final theme = Theme.of(context);
                     final dark = theme.brightness == Brightness.dark;
                     final navigation = PopupMenuButton<LedgerView>(
-                      tooltip: 'Navigation menu',
+                      tooltip: tr('Navigation menu'),
                       icon: const Icon(Icons.menu),
                       position: PopupMenuPosition.under,
                       onSelected: selectView,
@@ -317,7 +356,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
                                 selectedTileColor:
                                     theme.colorScheme.secondaryContainer,
                                 leading: Icon(destination.icon),
-                                title: Text(destination.label),
+                                title: Text(tr(destination.label)),
                               ),
                             ),
                           ),
@@ -325,8 +364,8 @@ class _LedgerScreenState extends State<LedgerScreen> {
                     );
                     final toggle = IconButton(
                       tooltip: dark
-                          ? 'Switch to light mode'
-                          : 'Switch to dark mode',
+                          ? tr('Switch to light mode')
+                          : tr('Switch to dark mode'),
                       icon: Icon(
                         dark
                             ? Icons.light_mode_outlined
@@ -353,7 +392,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
                         ],
                         Expanded(
                           child: Text(
-                            view.label,
+                            tr(view.label),
                             style: theme.textTheme.titleMedium,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -381,9 +420,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
                   future: ledger,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(
+                      return Center(
                         child: CircularProgressIndicator(
-                          semanticsLabel: 'Loading balances',
+                          semanticsLabel: tr('Loading balances'),
                         ),
                       );
                     }
@@ -392,10 +431,10 @@ class _LedgerScreenState extends State<LedgerScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text('Could not load BalanceManager.'),
+                            Text(tr('Could not load BalanceManager.')),
                             TextButton(
                               onPressed: reload,
-                              child: const Text('Retry'),
+                              child: Text(tr('Retry')),
                             ),
                           ],
                         ),
@@ -410,8 +449,10 @@ class _LedgerScreenState extends State<LedgerScreen> {
                     final transactions = TransactionList(
                       transactions: rows,
                       title: history
-                          ? 'Results (${rows.length})'
-                          : 'Recent transactions',
+                          ? (isJapanese
+                                ? '検索結果（${rows.length}件）'
+                                : 'Results (${rows.length})')
+                          : tr('Recent transactions'),
                       history: history,
                       onViewAll: () {
                         search = TransactionSearch();
@@ -613,9 +654,13 @@ class TransactionList extends StatelessWidget {
     title: title,
     trailing: history
         ? null
-        : TextButton(onPressed: onViewAll, child: const Text('View all')),
+        : TextButton(onPressed: onViewAll, child: Text(tr('View all'))),
     child: transactions.isEmpty
-        ? Text(history ? 'No matching transactions.' : 'No transactions yet.')
+        ? Text(
+            history
+                ? tr('No matching transactions.')
+                : tr('No transactions yet.'),
+          )
         : Column(
             children: [
               for (final transaction in transactions)
@@ -647,7 +692,7 @@ class TransactionList extends StatelessWidget {
                                 TransactionAction.restore,
                                 transaction,
                               ),
-                              child: const Text('Restore'),
+                              child: Text(tr('Restore')),
                             ),
                             TextButton(
                               onPressed: () => onAction(
@@ -659,7 +704,7 @@ class TransactionList extends StatelessWidget {
                                   context,
                                 ).colorScheme.error,
                               ),
-                              child: const Text('Delete permanently'),
+                              child: Text(tr('Delete permanently')),
                             ),
                           ],
                         )
@@ -667,16 +712,18 @@ class TransactionList extends StatelessWidget {
                   action: transaction.deleted || transaction.readOnly
                       ? null
                       : PopupMenuButton<TransactionAction>(
-                          tooltip: 'Actions for ${transaction.label}',
+                          tooltip: (isJapanese
+                              ? '${transaction.label}の操作'
+                              : 'Actions for ${transaction.label}'),
                           onSelected: (action) => onAction(action, transaction),
-                          itemBuilder: (context) => const [
+                          itemBuilder: (context) => [
                             PopupMenuItem(
                               value: TransactionAction.edit,
-                              child: Text('Edit'),
+                              child: Text(tr('Edit')),
                             ),
                             PopupMenuItem(
                               value: TransactionAction.delete,
-                              child: Text('Delete'),
+                              child: Text(tr('Delete')),
                             ),
                           ],
                         ),
@@ -783,12 +830,15 @@ class _EntryFormState extends State<EntryForm> {
     text: widget.transaction?.amount ?? '',
   );
   late final date = TextEditingController(
-    text: widget.transaction?.date ?? widget.data.today,
+    text: displayDate(widget.transaction?.date ?? widget.data.today),
   );
   late final description = TextEditingController(
     text: widget.transaction?.description,
   );
-  late String? account = widget.transaction?.accountId;
+  late String? account =
+      widget.transaction == null && widget.data.accounts.length == 1
+      ? widget.data.accounts.first.id
+      : widget.transaction?.accountId;
   late String? destination = widget.transaction?.destinationId;
   late String kind = widget.transaction?.kind ?? 'expense';
   bool twoSources = false;
@@ -811,8 +861,11 @@ class _EntryFormState extends State<EntryForm> {
 
   Future<void> save() async {
     if (saving) return;
-    if (widget.transaction?.date != date.text) {
-      final error = dateError(date.text, widget.data.today);
+    if (widget.transaction?.date != date.text.replaceAll('/', '-')) {
+      final error = dateError(
+        date.text.replaceAll('/', '-'),
+        widget.data.today,
+      );
       if (error != null) {
         setState(() => errors = {'date': error});
         return;
@@ -827,18 +880,22 @@ class _EntryFormState extends State<EntryForm> {
           value <= BigInt.zero) {
         setState(
           () => errors = {
-            if (source == null) 'account_id': 'Choose a source account.',
+            if (source == null) 'account_id': tr('Choose a source account.'),
             if (destination == null || account == destination)
-              'destination_account_id': 'Choose a different destination.',
+              'destination_account_id': tr('Choose a different destination.'),
             if (value == null || value <= BigInt.zero)
-              'amount': 'Enter a positive whole-yen amount.',
+              'amount': tr('Enter a positive whole-yen amount.'),
           },
         );
         return;
       }
       if (widget.transaction == null && value > BigInt.parse(source!.balance)) {
         setState(
-          () => errors = {'amount': 'Insufficient funds in ${source!.name}.'},
+          () => errors = {
+            'amount': (isJapanese
+                ? '${source!.name}の残高が不足しています。'
+                : 'Insufficient funds in ${source!.name}.'),
+          },
         );
         return;
       }
@@ -854,7 +911,7 @@ class _EntryFormState extends State<EntryForm> {
         if (!forOthers) 'account_id': account ?? '',
         if (transfer) 'destination_account_id': destination!,
         'amount': amount.text,
-        'date': date.text,
+        'date': date.text.replaceAll('/', '-'),
         'description': description.text,
       };
       final transaction = widget.transaction;
@@ -880,8 +937,9 @@ class _EntryFormState extends State<EntryForm> {
     } catch (_) {
       if (mounted)
         setState(
-          () => message =
-              'Could not confirm the save. Check your records before trying again.',
+          () => message = tr(
+            'Could not confirm the save. Check your records before trying again.',
+          ),
         );
       return;
     } finally {
@@ -889,7 +947,7 @@ class _EntryFormState extends State<EntryForm> {
     }
     if (mounted && widget.transaction == null && forOthers) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Payment recorded in Transactions.')),
+        SnackBar(content: Text(tr('Payment recorded in Transactions.'))),
       );
     }
     onSaved();
@@ -898,7 +956,7 @@ class _EntryFormState extends State<EntryForm> {
   Future<void> pickDate() async {
     final firstDate = DateTime(1900);
     final lastDate = lastLedgerDate(widget.data.today);
-    final typed = DateTime.tryParse(date.text);
+    final typed = DateTime.tryParse(date.text.replaceAll('/', '-'));
     final selected = await showDatePicker(
       context: context,
       firstDate: firstDate,
@@ -911,7 +969,7 @@ class _EntryFormState extends State<EntryForm> {
           : DateTime.parse(widget.data.today),
     );
     if (mounted && selected != null)
-      date.text = selected.toIso8601String().split('T').first;
+      date.text = displayDate(selected.toIso8601String().split('T').first);
   }
 
   @override
@@ -920,8 +978,8 @@ class _EntryFormState extends State<EntryForm> {
     final addingTransaction = !editing;
     final form = Panel(
       title: editing
-          ? (transfer ? 'Edit transfer' : 'Edit transaction')
-          : 'Add transaction',
+          ? (transfer ? tr('Edit transfer') : tr('Edit transaction'))
+          : tr('Add transaction'),
       child: AutofillGroup(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -929,7 +987,7 @@ class _EntryFormState extends State<EntryForm> {
           children: [
             if (addingTransaction)
               Semantics(
-                label: 'Transaction type',
+                label: tr('Transaction type'),
                 container: true,
                 child: SegmentedButton<String>(
                   style: SegmentedButton.styleFrom(
@@ -937,16 +995,16 @@ class _EntryFormState extends State<EntryForm> {
                   ),
                   showSelectedIcon: false,
                   segments: [
-                    const ButtonSegment(value: 'income', label: Text('In')),
-                    const ButtonSegment(value: 'expense', label: Text('Out')),
-                    const ButtonSegment(
-                      value: 'for_others',
-                      label: Text('Others'),
-                    ),
+                    ButtonSegment(value: 'income', label: Text(tr('In'))),
+                    ButtonSegment(value: 'expense', label: Text(tr('Out'))),
                     ButtonSegment(
                       value: 'transfer',
                       enabled: widget.data.accounts.length >= 2,
-                      label: const Text('Transfer'),
+                      label: Text(tr('Transfer')),
+                    ),
+                    ButtonSegment(
+                      value: 'for_others',
+                      label: Text(tr('Others')),
                     ),
                   ],
                   selected: {kind},
@@ -959,7 +1017,7 @@ class _EntryFormState extends State<EntryForm> {
                 ),
               ),
             if (addingTransaction && widget.data.accounts.length < 2)
-              const Text('Add a second account to enable transfers.'),
+              Text(tr('Add a second account to enable transfers.')),
             if (!forOthers)
               DropdownButtonFormField<String>(
                 isExpanded: true,
@@ -979,16 +1037,18 @@ class _EntryFormState extends State<EntryForm> {
                         errors = {};
                       }),
                 decoration: InputDecoration(
-                  labelText: transfer ? 'From account' : 'Account',
+                  labelText: transfer ? tr('From account') : tr('Account'),
                   helperText: transfer && source != null
-                      ? 'Available: ${yen(source!.balance)}'
+                      ? (isJapanese
+                            ? '利用可能額：${yen(source!.balance)}'
+                            : 'Available: ${yen(source!.balance)}')
                       : null,
                   errorText: errors['account_id'],
                 ),
               )
             else
-              const Text(
-                'Recorded in Transactions without changing your balance.',
+              Text(
+                tr('Recorded in Transactions without changing your balance.'),
               ),
             if (transfer)
               DropdownButtonFormField<String>(
@@ -996,7 +1056,7 @@ class _EntryFormState extends State<EntryForm> {
                 initialValue: destination,
                 isExpanded: true,
                 decoration: InputDecoration(
-                  labelText: 'To account',
+                  labelText: tr('To account'),
                   errorText: errors['destination_account_id'],
                 ),
                 items: [
@@ -1020,7 +1080,7 @@ class _EntryFormState extends State<EntryForm> {
               keyboardType: TextInputType.number,
               onSubmitted: (_) => save(),
               decoration: InputDecoration(
-                labelText: 'Amount (¥)',
+                labelText: tr('Amount (¥)'),
                 errorText: errors['amount'],
               ),
             ),
@@ -1029,10 +1089,10 @@ class _EntryFormState extends State<EntryForm> {
               controller: date,
               enabled: !saving,
               decoration: InputDecoration(
-                labelText: 'Date (YYYY-MM-DD)',
+                labelText: tr('Date (YYYY-MM-DD)'),
                 errorText: errors['date'],
                 suffixIcon: IconButton(
-                  tooltip: 'Choose date',
+                  tooltip: tr('Choose date'),
                   onPressed: saving ? null : pickDate,
                   icon: const Icon(Icons.calendar_today_outlined),
                 ),
@@ -1042,8 +1102,8 @@ class _EntryFormState extends State<EntryForm> {
               controller: description,
               enabled: !saving,
               onSubmitted: (_) => save(),
-              decoration: const InputDecoration(
-                labelText: 'Description (optional)',
+              decoration: InputDecoration(
+                labelText: tr('Description (optional)'),
               ),
             ),
             if (kind == 'expense' && widget.data.accounts.length > 1)
@@ -1051,7 +1111,7 @@ class _EntryFormState extends State<EntryForm> {
                 contentPadding: EdgeInsets.zero,
                 dense: true,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('Split payment or transfer first'),
+                title: Text(tr('Split payment or transfer first')),
                 value: twoSources,
                 onChanged: saving
                     ? null
@@ -1063,14 +1123,14 @@ class _EntryFormState extends State<EntryForm> {
               onPressed: saving ? null : save,
               child: Text(
                 saving
-                    ? 'Saving…'
-                    : (editing ? 'Save changes' : 'Save transaction'),
+                    ? tr('Saving…')
+                    : (editing ? tr('Save changes') : tr('Save transaction')),
               ),
             ),
             if (widget.onCancel != null)
               TextButton(
                 onPressed: saving ? null : widget.onCancel,
-                child: const Text('Cancel'),
+                child: Text(tr('Cancel')),
               ),
           ],
         ),

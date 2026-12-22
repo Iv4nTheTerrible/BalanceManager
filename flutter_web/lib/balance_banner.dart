@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'ledger.dart';
@@ -43,7 +44,7 @@ class BalancePanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Total balance',
+                      tr('Total balance'),
                       style: TextStyle(
                         color: foreground,
                         fontSize: 16,
@@ -77,7 +78,9 @@ class BalancePanel extends StatelessWidget {
                       iconAlignment: IconAlignment.end,
                       icon: const Icon(Icons.chevron_right, size: 17),
                       label: Text(
-                        '$count active ${count == 1 ? "account" : "accounts"}',
+                        (isJapanese
+                            ? '口座一覧（${count}件）'
+                            : '$count active ${count == 1 ? "account" : "accounts"}'),
                       ),
                     ),
                   ],

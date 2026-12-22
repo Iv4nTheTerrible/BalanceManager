@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'package:flutter/material.dart';
 import 'appearance.dart';
 import 'balance_banner.dart';
@@ -6,6 +7,7 @@ class AppearanceSettings extends StatelessWidget {
   const AppearanceSettings({
     super.key,
     required this.scene,
+    required this.onLanguage,
     required this.plain,
     required this.dark,
     required this.toggle,
@@ -13,6 +15,7 @@ class AppearanceSettings extends StatelessWidget {
     required this.onColor,
   });
   final Scene scene;
+  final ValueChanged<bool> onLanguage;
   final Color plain;
   final bool dark;
   final VoidCallback toggle;
@@ -27,25 +30,38 @@ class AppearanceSettings extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          DropdownButtonFormField<bool>(
+            key: ValueKey(isJapanese),
+            initialValue: isJapanese,
+            decoration: InputDecoration(labelText: '言語 / Language'),
+            items: [
+              DropdownMenuItem(value: true, child: Text('日本語')),
+              DropdownMenuItem(value: false, child: Text('English')),
+            ],
+            onChanged: (value) {
+              if (value != null) onLanguage(value);
+            },
+          ),
+          const SizedBox(height: 24),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 16,
             runSpacing: 8,
             children: [
-              Text('Appearance', style: theme.textTheme.headlineSmall),
+              Text(tr('Appearance'), style: theme.textTheme.headlineSmall),
               SegmentedButton<bool>(
                 showSelectedIcon: false,
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: false,
                     icon: Icon(Icons.light_mode_outlined),
-                    label: Text('Light'),
+                    label: Text(tr('Light')),
                   ),
                   ButtonSegment(
                     value: true,
                     icon: Icon(Icons.dark_mode_outlined),
-                    label: Text('Dark'),
+                    label: Text(tr('Dark')),
                   ),
                 ],
                 selected: {dark},
@@ -105,7 +121,7 @@ class AppearanceSettings extends StatelessWidget {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          item.label,
+                                          tr(item.label),
                                           style: theme.textTheme.titleMedium,
                                         ),
                                       ),
@@ -169,7 +185,7 @@ class _PlainPicker extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Plain color', style: theme.textTheme.titleLarge),
+        Text(tr('Plain color'), style: theme.textTheme.titleLarge),
         const SizedBox(height: 14),
         Wrap(
           spacing: 10,
@@ -177,7 +193,7 @@ class _PlainPicker extends StatelessWidget {
           children: [
             for (final e in presets.entries)
               IconButton.filled(
-                tooltip: e.key,
+                tooltip: tr(e.key),
                 style: IconButton.styleFrom(
                   backgroundColor: Color(e.value),
                   side: BorderSide(color: theme.colorScheme.outlineVariant),
@@ -198,7 +214,10 @@ class _PlainPicker extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text('Custom color', style: theme.textTheme.titleMedium),
+              child: Text(
+                tr('Custom color'),
+                style: theme.textTheme.titleMedium,
+              ),
             ),
             Container(
               width: 32,
@@ -216,10 +235,10 @@ class _PlainPicker extends StatelessWidget {
         for (final channel in [('Red', 16), ('Green', 8), ('Blue', 0)])
           Row(
             children: [
-              SizedBox(width: 54, child: Text(channel.$1)),
+              SizedBox(width: 54, child: Text(tr(channel.$1))),
               Expanded(
                 child: Semantics(
-                  label: channel.$1,
+                  label: tr(channel.$1),
                   child: Slider(
                     value: ((rgb >> channel.$2) & 255).toDouble(),
                     max: 255,

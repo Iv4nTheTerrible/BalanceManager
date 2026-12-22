@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'package:flutter/material.dart';
 import 'ledger.dart';
 
@@ -22,15 +23,15 @@ class TransactionSearch {
         return dateError(day, today);
     }
     if (through.isNotEmpty && from.compareTo(through) > 0)
-      return 'From date must be on or before To date.';
+      return tr('From date must be on or before To date.');
     for (final value in [min, max]) {
       if (value.isNotEmpty && !RegExp(r'^[0-9]+$').hasMatch(value))
-        return 'Enter amounts in whole yen without signs.';
+        return tr('Enter amounts in whole yen without signs.');
     }
     if (min.isNotEmpty &&
         max.isNotEmpty &&
         BigInt.parse(min) > BigInt.parse(max))
-      return 'Minimum exceeds maximum.';
+      return tr('Minimum exceeds maximum.');
     return null;
   }
 
@@ -135,10 +136,10 @@ class SearchControls extends StatelessWidget {
       children: [
         TextFormField(
           initialValue: f.query,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             prefixIcon: Icon(Icons.search),
-            hintText: 'Search descriptions',
-            labelText: 'Search descriptions',
+            hintText: tr('Search descriptions'),
+            labelText: tr('Search descriptions'),
           ),
           onChanged: (v) {
             f.query = v;
@@ -154,28 +155,32 @@ class SearchControls extends StatelessWidget {
                 : 1;
             final width = (c.maxWidth - 12 * (cols - 1)) / cols;
             final controls = [
-              select('Show', f.scope, {
-                for (final v in ['Transactions', 'Trash', 'All']) v: v,
+              select(tr('Show'), f.scope, {
+                for (final v in ['Transactions', 'Trash', 'All']) v: tr(v),
               }, (v) => f.scope = v),
-              select('Account', f.account ?? '', {
-                '': 'All accounts',
+              select(tr('Account'), f.account ?? '', {
+                '': tr('All accounts'),
                 for (final a in data.allAccounts)
-                  a.id: a.active ? a.name : '${a.name} (Inactive)',
+                  a.id: a.active
+                      ? a.name
+                      : (isJapanese
+                            ? '${a.name}（停止中）'
+                            : '${a.name} (Inactive)'),
               }, (v) => f.account = v.isEmpty ? null : v),
-              select('Type', f.kind, {
+              select(tr('Type'), f.kind, {
                 for (final v in [
                   'All types',
                   'In',
                   'Out',
-                  'Others',
                   'Transfer',
+                  'Others',
                   'Withdraw',
                   'Deposit',
                   'Adjustment',
                 ])
-                  v: v,
+                  v: tr(v),
               }, (v) => f.kind = v),
-              select('Sort', f.sort, {
+              select(tr('Sort'), f.sort, {
                 for (final v in [
                   'Newest date',
                   'Oldest date',
@@ -183,12 +188,12 @@ class SearchControls extends StatelessWidget {
                   'Highest amount',
                   'Lowest amount',
                 ])
-                  v: v,
+                  v: tr(v),
               }, (v) => f.sort = v),
-              field('From date', f.from, (v) => f.from = v, date: true),
-              field('To date', f.through, (v) => f.through = v, date: true),
-              field('Min amount (¥)', f.min, (v) => f.min = v),
-              field('Max amount (¥)', f.max, (v) => f.max = v),
+              field(tr('From date'), f.from, (v) => f.from = v, date: true),
+              field(tr('To date'), f.through, (v) => f.through = v, date: true),
+              field(tr('Min amount (¥)'), f.min, (v) => f.min = v),
+              field(tr('Max amount (¥)'), f.max, (v) => f.max = v),
             ];
             return Wrap(
               spacing: 12,
@@ -210,7 +215,7 @@ class SearchControls extends StatelessWidget {
           child: TextButton.icon(
             onPressed: clear,
             icon: const Icon(Icons.clear_all),
-            label: const Text('Clear filters'),
+            label: Text(tr('Clear filters')),
           ),
         ),
       ],

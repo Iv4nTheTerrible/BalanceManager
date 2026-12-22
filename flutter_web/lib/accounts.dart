@@ -1,14 +1,15 @@
+import 'language.dart';
 import 'funding.dart';
 import 'package:flutter/material.dart';
 import 'ledger.dart';
 import 'appearance.dart';
 
-const categories = {
-  'cash': ('Cash', Icons.payments_outlined),
-  'bank': ('Bank account', Icons.account_balance_outlined),
-  'wallet': ('Digital wallet', Icons.wallet_outlined),
-  'savings': ('Savings account', Icons.savings_outlined),
-  'other': ('Other', Icons.credit_card),
+Map<String, (String, IconData)> get categories => {
+  'cash': (tr('Cash'), Icons.payments_outlined),
+  'bank': (tr('Bank account'), Icons.account_balance_outlined),
+  'wallet': (tr('Digital wallet'), Icons.wallet_outlined),
+  'savings': (tr('Savings account'), Icons.savings_outlined),
+  'other': (tr('Other'), Icons.credit_card),
 };
 
 class AccountsView extends StatefulWidget {
@@ -79,12 +80,18 @@ class _AccountsViewState extends State<AccountsView> {
               segments: [
                 ButtonSegment(
                   value: false,
-                  label: Text('Active (${widget.data.accounts.length})'),
+                  label: Text(
+                    (isJapanese
+                        ? '利用中（${widget.data.accounts.length}）'
+                        : 'Active (${widget.data.accounts.length})'),
+                  ),
                 ),
                 ButtonSegment(
                   value: true,
                   label: Text(
-                    'Inactive (${widget.data.allAccounts.length - widget.data.accounts.length})',
+                    (isJapanese
+                        ? '停止中（${widget.data.allAccounts.length - widget.data.accounts.length}）'
+                        : 'Inactive (${widget.data.allAccounts.length - widget.data.accounts.length})'),
                   ),
                 ),
               ],
@@ -94,12 +101,12 @@ class _AccountsViewState extends State<AccountsView> {
             FilledButton.icon(
               onPressed: () => open('Add account'),
               icon: const Icon(Icons.add),
-              label: const Text('Add account'),
+              label: Text(tr('Add account')),
             ),
           ],
         ),
         const SizedBox(height: 18),
-        if (accounts.isEmpty) const Text('No inactive accounts.'),
+        if (accounts.isEmpty) Text(tr('No inactive accounts.')),
         for (final a in accounts)
           Card.outlined(
             margin: const EdgeInsets.only(bottom: 10),
@@ -136,7 +143,9 @@ class _AccountsViewState extends State<AccountsView> {
                     ),
                   ),
                   PopupMenuButton<String>(
-                    tooltip: 'Actions for ${a.name}',
+                    tooltip: (isJapanese
+                        ? '${a.name}の操作'
+                        : 'Actions for ${a.name}'),
                     onSelected: (action) => open(action, a),
                     itemBuilder: (_) => [
                       for (final action in [
@@ -145,7 +154,7 @@ class _AccountsViewState extends State<AccountsView> {
                         if (a.category != 'cash')
                           a.active ? 'Deactivate' : 'Reactivate',
                       ])
-                        PopupMenuItem(value: action, child: Text(action)),
+                        PopupMenuItem(value: action, child: Text(tr(action))),
                     ],
                   ),
                 ],
@@ -179,7 +188,7 @@ class _AccountDialogState extends State<AccountDialog> {
   bool get review => action == 'Classify accounts';
   bool get adjust => action == 'Adjust balance';
   bool get status => action == 'Deactivate' || action == 'Reactivate';
-  late String name = account?.name ?? '';
+  late String name = account?.storedName ?? '';
   late String description = account?.description ?? '';
   late String category = account?.category ?? 'bank';
   String balance = '', reason = '';
@@ -216,8 +225,8 @@ class _AccountDialogState extends State<AccountDialog> {
           return;
       } else if (adjust) {
         if (reason.trim().isEmpty || delta == null || delta == BigInt.zero) {
-          throw const SaveError({
-            'reason': 'Enter a different whole-yen balance and a reason.',
+          throw SaveError({
+            'reason': tr('Enter a different whole-yen balance and a reason.'),
           });
         }
         if (!await reviewedSave(
@@ -250,8 +259,9 @@ class _AccountDialogState extends State<AccountDialog> {
     } catch (_) {
       if (mounted)
         setState(
-          () => error =
-              'Could not confirm the change. Refresh Accounts before retrying.',
+          () => error = tr(
+            'Could not confirm the change. Refresh Accounts before retrying.',
+          ),
         );
     } finally {
       if (mounted) setState(() => saving = false);
@@ -285,7 +295,7 @@ class _AccountDialogState extends State<AccountDialog> {
       canPop: !saving && !review,
       child: AlertDialog(
         scrollable: true,
-        title: Text(status ? '$action ${a!.name}?' : action),
+        title: Text(status ? '${tr(action)}：${a!.name}?' : tr(action)),
         content: SizedBox(
           width: 400,
           child: Column(
@@ -294,8 +304,10 @@ class _AccountDialogState extends State<AccountDialog> {
             spacing: 16,
             children: [
               if (review) ...[
-                const Text(
-                  'Unselected accounts will use Other. You can change types later in Edit account.',
+                Text(
+                  tr(
+                    'Unselected accounts will use Other. You can change types later in Edit account.',
+                  ),
                 ),
                 for (final item in widget.data.allAccounts.where(
                   (a) => a.review,
@@ -306,44 +318,64 @@ class _AccountDialogState extends State<AccountDialog> {
                     (v) => choices[item.id] = v,
                   ),
               ] else if (status) ...[
-                Text('Account balance   ${yen(a!.balance)}'),
                 Text(
-                  'Total balance   ${yen(widget.data.balance)} → ${yen((total + change).toString())}',
+                  (isJapanese
+                      ? '口座残高　${yen(a!.balance)}'
+                      : 'Account balance   ${yen(a!.balance)}'),
+                ),
+                Text(
+                  (isJapanese
+                      ? '合計残高　${yen(widget.data.balance)} → ${yen((total + change).toString())}'
+                      : 'Total balance   ${yen(widget.data.balance)} → ${yen((total + change).toString())}'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 if (a.active) ...[
                   Text(
-                    'Pending items: ${a.pending}   ·   Recurring schedules: ${a.schedules}',
+                    (isJapanese
+                        ? '未確定：${a.pending}件　繰り返し：${a.schedules}件'
+                        : 'Pending items: ${a.pending}   ·   Recurring schedules: ${a.schedules}'),
                   ),
-                  const Text(
-                    'This takes effect immediately. Linked transactions become read-only. Pending items and schedules keep their dates but lose this account assignment.',
+                  Text(
+                    tr(
+                      'This takes effect immediately. Linked transactions become read-only. Pending items and schedules keep their dates but lose this account assignment.',
+                    ),
                   ),
                 ] else
-                  const Text(
-                    'This account will count toward your balance immediately. Upcoming assignments stay cleared.',
+                  Text(
+                    tr(
+                      'This account will count toward your balance immediately. Upcoming assignments stay cleared.',
+                    ),
                   ),
               ] else if (adjust) ...[
-                Text('${a!.name} · Current balance ${yen(a.balance)}'),
                 Text(
-                  'Recorded today in Japan. Adjustments are permanent. To correct one, add another adjustment.',
+                  (isJapanese
+                      ? '${a!.name}　現在の残高 ${yen(a.balance)}'
+                      : '${a!.name} · Current balance ${yen(a.balance)}'),
+                ),
+                Text(
+                  tr(
+                    'Recorded today in Japan. Adjustments are permanent. To correct one, add another adjustment.',
+                  ),
                 ),
                 TextFormField(
                   enabled: !saving,
                   keyboardType: const TextInputType.numberWithOptions(
                     signed: true,
                   ),
-                  decoration: const InputDecoration(
-                    labelText: 'Actual balance (¥)',
+                  decoration: InputDecoration(
+                    labelText: tr('Actual balance (¥)'),
                   ),
                   onChanged: (v) => setState(() => balance = v),
                 ),
                 Text(
-                  'Difference   ${delta == null ? "—" : yen(delta.toString())}',
+                  (isJapanese
+                      ? '差額　${delta == null ? "—" : yen(delta.toString())}'
+                      : 'Difference   ${delta == null ? "—" : yen(delta.toString())}'),
                 ),
                 TextFormField(
                   enabled: !saving,
-                  decoration: const InputDecoration(
-                    labelText: 'Reason (required)',
+                  decoration: InputDecoration(
+                    labelText: tr('Reason (required)'),
                   ),
                   onChanged: (v) => reason = v,
                 ),
@@ -351,21 +383,21 @@ class _AccountDialogState extends State<AccountDialog> {
                 TextFormField(
                   initialValue: name,
                   enabled: !saving,
-                  decoration: const InputDecoration(labelText: 'Account name'),
+                  decoration: InputDecoration(labelText: tr('Account name')),
                   onChanged: (v) => name = v,
                 ),
                 if (category == 'cash')
-                  const Text('Account type · Cash')
+                  Text(tr('Account type · Cash'))
                 else
-                  typeField('Account type', category, (v) => category = v),
+                  typeField(tr('Account type'), category, (v) => category = v),
                 if (a == null)
                   TextFormField(
                     enabled: !saving,
                     keyboardType: const TextInputType.numberWithOptions(
                       signed: true,
                     ),
-                    decoration: const InputDecoration(
-                      labelText: 'Starting balance (¥, optional)',
+                    decoration: InputDecoration(
+                      labelText: tr('Starting balance (¥, optional)'),
                       hintText: '0',
                     ),
                     onChanged: (v) => balance = v,
@@ -373,8 +405,8 @@ class _AccountDialogState extends State<AccountDialog> {
                 TextFormField(
                   initialValue: description,
                   enabled: !saving,
-                  decoration: const InputDecoration(
-                    labelText: 'Description (optional)',
+                  decoration: InputDecoration(
+                    labelText: tr('Description (optional)'),
                   ),
                   onChanged: (v) => description = v,
                 ),
@@ -403,16 +435,16 @@ class _AccountDialogState extends State<AccountDialog> {
                       Navigator.pop(context);
                     }
                   },
-            child: Text(review ? 'Skip' : 'Cancel'),
+            child: Text(review ? tr('Skip') : tr('Cancel')),
           ),
           FilledButton(
             onPressed: saving ? null : () => save(),
             child: Text(
               status
-                  ? action
+                  ? tr(action)
                   : adjust
-                  ? 'Confirm adjustment'
-                  : 'Save changes',
+                  ? tr('Confirm adjustment')
+                  : tr('Save changes'),
             ),
           ),
         ],

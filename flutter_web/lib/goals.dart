@@ -1,3 +1,4 @@
+import 'language.dart';
 import 'package:flutter/material.dart';
 import 'ledger.dart';
 import 'funding.dart';
@@ -39,7 +40,7 @@ class _GoalsState extends State<GoalsPage> {
           refresh();
           ScaffoldMessenger.of(
             context,
-          ).showSnackBar(const SnackBar(content: Text('Goal completed.')));
+          ).showSnackBar(SnackBar(content: Text(tr('Goal completed.'))));
         }
         return;
       }
@@ -53,7 +54,7 @@ class _GoalsState extends State<GoalsPage> {
           content: SizedBox(
             width: 430,
             child: items.isEmpty
-                ? const Text('No savings changes yet.')
+                ? Text(tr('No savings changes yet.'))
                 : ListView.builder(
                     shrinkWrap: true,
                     itemCount: items.length,
@@ -61,7 +62,9 @@ class _GoalsState extends State<GoalsPage> {
                       final item = items[i];
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text("${item['account']} · ${item['reason']}"),
+                        title: Text(
+                          "${accountLabel(item['account'])} · ${tr(item['reason'])}",
+                        ),
                         subtitle: Text(item['day']),
                         trailing: Text(yen(item['delta'])),
                       );
@@ -71,7 +74,7 @@ class _GoalsState extends State<GoalsPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
+              child: Text(tr('Close')),
             ),
           ],
         ),
@@ -83,7 +86,7 @@ class _GoalsState extends State<GoalsPage> {
             content: Text(
               e is SaveError
                   ? e.fields.values.first
-                  : 'Could not load goal history.',
+                  : tr('Could not load goal history.'),
             ),
           ),
         );
@@ -98,11 +101,10 @@ class _GoalsState extends State<GoalsPage> {
         return Center(
           child: TextButton(
             onPressed: refresh,
-            child: const Text('Could not load goals. Retry'),
+            child: Text(tr('Could not load goals. Retry')),
           ),
         );
-      if (!snap.hasData)
-        return const Center(child: CircularProgressIndicator());
+      if (!snap.hasData) return Center(child: CircularProgressIndicator());
       final model = snap.requireData;
       final theme = Theme.of(context);
       final goals = (model['goals'] as List)
@@ -119,11 +121,11 @@ class _GoalsState extends State<GoalsPage> {
             runSpacing: 12,
             spacing: 12,
             children: [
-              Text('Savings goals', style: theme.textTheme.headlineSmall),
+              Text(tr('Savings goals'), style: theme.textTheme.headlineSmall),
               FilledButton.icon(
                 icon: const Icon(Icons.add),
                 onPressed: () => edit(model),
-                label: const Text('Add goal'),
+                label: Text(tr('Add goal')),
               ),
             ],
           ),
@@ -131,9 +133,9 @@ class _GoalsState extends State<GoalsPage> {
           Align(
             alignment: Alignment.centerLeft,
             child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Active')),
-                ButtonSegment(value: true, label: Text('Completed')),
+              segments: [
+                ButtonSegment(value: false, label: Text(tr('Active'))),
+                ButtonSegment(value: true, label: Text(tr('Completed'))),
               ],
               showSelectedIcon: false,
               selected: {completed},
@@ -162,15 +164,17 @@ class _GoalsState extends State<GoalsPage> {
                             const SizedBox(height: 12),
                             Text(
                               completed
-                                  ? 'No completed goals yet'
-                                  : 'What are you saving for?',
+                                  ? tr('No completed goals yet')
+                                  : tr('What are you saving for?'),
                               style: theme.textTheme.titleLarge,
                               textAlign: TextAlign.center,
                             ),
                             if (!completed) ...[
                               const SizedBox(height: 10),
-                              const Text(
-                                'Add a target and link your accounts to start saving automatically.',
+                              Text(
+                                tr(
+                                  'Add a target and link your accounts to start saving automatically.',
+                                ),
                                 textAlign: TextAlign.center,
                               ),
                             ],
@@ -194,22 +198,24 @@ class _GoalsState extends State<GoalsPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        'Account funding',
+                        tr('Account funding'),
                         style: theme.textTheme.titleLarge,
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Set spending buffers and choose which goals each account funds first.',
+                        tr(
+                          'Set spending buffers and choose which goals each account funds first.',
+                        ),
                         style: theme.textTheme.bodySmall,
                       ),
                       for (final a in accounts) ...[
                         const Divider(height: 28),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: Text(a['name']),
+                          title: Text(accountLabel(a['name'])),
                           subtitle: Text(
-                            "${yen(a['available'])} outside goals\nBuffer · ${a['mode'] == 'none'
-                                ? 'None'
+                            "${yen(a['available'])} ${isJapanese ? '（積立分を除く）' : 'outside goals'}\n${tr(tr('Spending buffer'))} · ${a['mode'] == 'none'
+                                ? tr('None')
                                 : a['mode'] == 'fixed'
                                 ? yen(a['value'])
                                 : "${a['value']}%"}",
@@ -281,7 +287,9 @@ class _GoalCard extends StatelessWidget {
                   child: Text(g['name'], style: theme.textTheme.titleLarge),
                 ),
                 PopupMenuButton<String>(
-                  tooltip: "Actions for ${g['name']}",
+                  tooltip: (isJapanese
+                      ? "${g['name']}の操作"
+                      : "Actions for ${g['name']}"),
                   onSelected: onAction,
                   itemBuilder: (_) => [
                     for (final label in [
@@ -289,7 +297,7 @@ class _GoalCard extends StatelessWidget {
                       'History',
                       if (!done) 'Complete goal',
                     ])
-                      PopupMenuItem(value: label, child: Text(label)),
+                      PopupMenuItem(value: label, child: Text(tr(label))),
                   ],
                 ),
               ],
@@ -299,7 +307,9 @@ class _GoalCard extends StatelessWidget {
               alignment: WrapAlignment.spaceBetween,
               children: [
                 Text(
-                  "${yen(g['saved'])} of ${yen(g['target'])}",
+                  (isJapanese
+                      ? "${yen(g['saved'])} / ${yen(g['target'])}"
+                      : "${yen(g['saved'])} of ${yen(g['target'])}"),
                   style: theme.textTheme.titleMedium,
                 ),
                 Text(
@@ -318,10 +328,14 @@ class _GoalCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               done
-                  ? "Completed · ${g['completed']}"
+                  ? (isJapanese
+                        ? "完了日 ${g['completed']}"
+                        : "Completed · ${g['completed']}")
                   : funded
-                  ? 'Funded · Savings reserved'
-                  : "${yen((target - saved).toString())} remaining",
+                  ? tr('Funded · Savings reserved')
+                  : (isJapanese
+                        ? "あと${yen((target - saved).toString())}"
+                        : "${yen((target - saved).toString())} remaining"),
               style: theme.textTheme.bodySmall,
             ),
             if (!done) ...[
@@ -332,7 +346,7 @@ class _GoalCard extends StatelessWidget {
                   child: TextButton.icon(
                     onPressed: () => onAction('Edit goal'),
                     icon: const Icon(Icons.link),
-                    label: const Text('Link account'),
+                    label: Text(tr('Link account')),
                   ),
                 ),
               for (final a in g['accounts'])
@@ -340,7 +354,7 @@ class _GoalCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 3),
                   child: Row(
                     children: [
-                      Expanded(child: Text(a['name'])),
+                      Expanded(child: Text(accountLabel(a['name']))),
                       Text(yen(a['amount'])),
                     ],
                   ),
@@ -348,15 +362,27 @@ class _GoalCard extends StatelessWidget {
               if (deadline != null) ...[
                 const Divider(height: 26),
                 Text(
-                  "${!funded && deadline.compareTo(today) < 0 ? 'Overdue' : 'Deadline'} · $deadline",
+                  "${!funded && deadline.compareTo(today) < 0 ? tr('Overdue') : tr('Deadline')} · $deadline",
                   style: theme.textTheme.titleMedium,
                 ),
                 if (f != null && !funded) ...[
                   if (f['required'] != null)
-                    Text("${yen(f['required'])} needed per month"),
+                    Text(
+                      (isJapanese
+                          ? "毎月の必要額 ${yen(f['required'])}"
+                          : "${yen(f['required'])} needed per month"),
+                    ),
                   const SizedBox(height: 8),
-                  Text("History · ${f['history']}"),
-                  Text("Upcoming · ${f['upcoming']}"),
+                  Text(
+                    (isJapanese
+                        ? "実績からの予測：${serverText(f['history'])}"
+                        : "History · ${f['history']}"),
+                  ),
+                  Text(
+                    (isJapanese
+                        ? "予定からの予測：${serverText(f['upcoming'])}"
+                        : "Upcoming · ${f['upcoming']}"),
+                  ),
                 ],
               ],
               const SizedBox(height: 16),
@@ -365,7 +391,7 @@ class _GoalCard extends StatelessWidget {
                 child: FilledButton.tonalIcon(
                   onPressed: () => onAction('Complete goal'),
                   icon: const Icon(Icons.shopping_bag_outlined),
-                  label: const Text('Record purchase'),
+                  label: Text(tr('Record purchase')),
                 ),
               ),
             ],
@@ -450,7 +476,7 @@ class _EditorState extends State<_Editor> {
         setState(
           () => error = e is SaveError
               ? e.fields.values.first
-              : 'Could not save. Check your entries and try again.',
+              : tr('Could not save. Check your entries and try again.'),
         );
     } finally {
       if (mounted) setState(() => busy = false);
@@ -468,10 +494,10 @@ class _EditorState extends State<_Editor> {
       scrollable: true,
       title: Text(
         account
-            ? widget.account!['name']
+            ? accountLabel(widget.account!['name'])
             : widget.goal == null
-            ? 'Add goal'
-            : 'Edit goal',
+            ? tr('Add goal')
+            : tr('Edit goal'),
       ),
       content: SizedBox(
         width: 430,
@@ -483,11 +509,17 @@ class _EditorState extends State<_Editor> {
             if (account) ...[
               DropdownButtonFormField<String>(
                 initialValue: mode,
-                decoration: const InputDecoration(labelText: 'Spending buffer'),
-                items: const [
-                  DropdownMenuItem(value: 'none', child: Text('None')),
-                  DropdownMenuItem(value: 'fixed', child: Text('Fixed amount')),
-                  DropdownMenuItem(value: 'percent', child: Text('Percentage')),
+                decoration: InputDecoration(labelText: tr('Spending buffer')),
+                items: [
+                  DropdownMenuItem(value: 'none', child: Text(tr('None'))),
+                  DropdownMenuItem(
+                    value: 'fixed',
+                    child: Text(tr('Fixed amount')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'percent',
+                    child: Text(tr('Percentage')),
+                  ),
                 ],
                 onChanged: (v) => setState(() => mode = v!),
               ),
@@ -498,8 +530,8 @@ class _EditorState extends State<_Editor> {
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: mode == 'fixed'
-                        ? 'Keep available (¥)'
-                        : 'Keep available (%)',
+                        ? tr('Keep available (¥)')
+                        : tr('Keep available (%)'),
                   ),
                   onChanged: (v) => amount = v,
                 ),
@@ -507,24 +539,24 @@ class _EditorState extends State<_Editor> {
             ] else ...[
               TextFormField(
                 initialValue: name,
-                decoration: const InputDecoration(labelText: 'Goal name'),
+                decoration: InputDecoration(labelText: tr('Goal name')),
                 onChanged: (v) => name = v,
               ),
               const SizedBox(height: 16),
               TextFormField(
                 initialValue: target,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Target (¥)'),
+                decoration: InputDecoration(labelText: tr('Target (¥)')),
                 onChanged: (v) => target = v,
               ),
               const SizedBox(height: 16),
               TextField(
                 controller: deadline,
                 decoration: InputDecoration(
-                  labelText: 'Deadline (optional)',
+                  labelText: tr('Deadline (optional)'),
                   hintText: 'YYYY-MM-DD',
                   suffixIcon: IconButton(
-                    tooltip: 'Choose deadline',
+                    tooltip: tr('Choose deadline'),
                     icon: const Icon(Icons.calendar_month_outlined),
                     onPressed: () async {
                       final selected = await showDatePicker(
@@ -547,16 +579,18 @@ class _EditorState extends State<_Editor> {
             ],
             const SizedBox(height: 18),
             Text(
-              account ? 'Goal priority' : 'Linked accounts',
+              account ? tr('Goal priority') : tr('Linked accounts'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             Text(
               account
-                  ? 'New funds go to the first goal with room.'
-                  : 'Accounts contribute in the order shown. Uncheck to disconnect.',
+                  ? tr('New funds go to the first goal with room.')
+                  : tr(
+                      'Accounts contribute in the order shown. Uncheck to disconnect.',
+                    ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            if (account && order.isEmpty) const Text('No linked goals yet.'),
+            if (account && order.isEmpty) Text(tr('No linked goals yet.')),
             for (final key in [
               ...order,
               if (!account) ...entries.keys.where((k) => !order.contains(k)),
@@ -574,17 +608,21 @@ class _EditorState extends State<_Editor> {
                         }
                       }),
                     ),
-                  Expanded(child: Text(entries[key]!)),
+                  Expanded(
+                    child: Text(
+                      account ? entries[key]! : accountLabel(entries[key]!),
+                    ),
+                  ),
                   if (order.contains(key)) ...[
                     IconButton(
-                      tooltip: 'Move up',
+                      tooltip: tr('Move up'),
                       onPressed: order.first == key
                           ? null
                           : () => move(order.indexOf(key), -1),
                       icon: const Icon(Icons.arrow_upward, size: 19),
                     ),
                     IconButton(
-                      tooltip: 'Move down',
+                      tooltip: tr('Move down'),
                       onPressed: order.last == key
                           ? null
                           : () => move(order.indexOf(key), 1),
@@ -604,11 +642,11 @@ class _EditorState extends State<_Editor> {
       actions: [
         TextButton(
           onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(tr('Cancel')),
         ),
         FilledButton(
           onPressed: busy ? null : save,
-          child: Text(account ? 'Save funding' : 'Save goal'),
+          child: Text(account ? tr('Save funding') : tr('Save goal')),
         ),
       ],
     );
@@ -670,7 +708,9 @@ class _CompleteGoalState extends State<_CompleteGoal> {
     if (record) {
       final warning = dateError(date, today, actual: true);
       if (warning != null || account == null) {
-        setState(() => error = warning ?? 'Choose the account you paid from.');
+        setState(
+          () => error = warning ?? tr('Choose the account you paid from.'),
+        );
         return;
       }
     }
@@ -703,7 +743,7 @@ class _CompleteGoalState extends State<_CompleteGoal> {
         setState(
           () => error = e is SaveError
               ? e.fields.values.first
-              : 'Could not confirm the save. Check Goals before retrying.',
+              : tr('Could not confirm the save. Check Goals before retrying.'),
         );
     } finally {
       if (mounted) setState(() => busy = false);
@@ -713,7 +753,7 @@ class _CompleteGoalState extends State<_CompleteGoal> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('Complete goal'),
+    title: Text(tr('Complete goal')),
     content: SizedBox(
       width: 420,
       child: Column(
@@ -721,12 +761,14 @@ class _CompleteGoalState extends State<_CompleteGoal> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            "${widget.goal['name']} · ${yen(widget.goal['saved'])} saved",
+            (isJapanese
+                ? "${widget.goal['name']}・積立額 ${yen(widget.goal['saved'])}"
+                : "${widget.goal['name']} · ${yen(widget.goal['saved'])} saved"),
             style: Theme.of(context).textTheme.titleMedium,
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Record expense'),
+            title: Text(tr('Record expense')),
             value: record,
             onChanged: busy
                 ? null
@@ -736,27 +778,29 @@ class _CompleteGoalState extends State<_CompleteGoal> {
                   }),
           ),
           if (record) ...[
-            const Text(
-              'Record the purchase once. Any unused savings will be released.',
+            Text(
+              tr(
+                'Record the purchase once. Any unused savings will be released.',
+              ),
             ),
             const SizedBox(height: 18),
             TextFormField(
               initialValue: amount,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Actual price (¥)'),
+              decoration: InputDecoration(labelText: tr('Actual price (¥)')),
               onChanged: (v) => amount = v,
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
               initialValue: account,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Paid from'),
+              decoration: InputDecoration(labelText: tr('Paid from')),
               items: [
                 for (final a in accounts)
                   DropdownMenuItem<String>(
                     value: a['id'],
                     child: Text(
-                      "${a['name']} · ${yen(a['balance'])}",
+                      "${accountLabel(a['name'])} · ${yen(a['balance'])}",
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -768,7 +812,7 @@ class _CompleteGoalState extends State<_CompleteGoal> {
                 contentPadding: EdgeInsets.zero,
                 dense: true,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('Split payment or transfer first'),
+                title: Text(tr('Split payment or transfer first')),
                 value: split,
                 onChanged: (v) => setState(() => split = v!),
               ),
@@ -776,10 +820,10 @@ class _CompleteGoalState extends State<_CompleteGoal> {
             TextField(
               controller: day,
               decoration: InputDecoration(
-                labelText: 'Purchase date',
+                labelText: tr('Purchase date'),
                 hintText: 'YYYY-MM-DD',
                 suffixIcon: IconButton(
-                  tooltip: 'Choose purchase date',
+                  tooltip: tr('Choose purchase date'),
                   icon: const Icon(Icons.calendar_month_outlined),
                   onPressed: pick,
                 ),
@@ -788,12 +832,14 @@ class _CompleteGoalState extends State<_CompleteGoal> {
             const SizedBox(height: 16),
             TextFormField(
               initialValue: description,
-              decoration: const InputDecoration(labelText: 'Description'),
+              decoration: InputDecoration(labelText: tr('Description')),
               onChanged: (v) => description = v,
             ),
           ] else
-            const Text(
-              'Finish without a new transaction. Choose this if you already recorded the purchase.',
+            Text(
+              tr(
+                'Finish without a new transaction. Choose this if you already recorded the purchase.',
+              ),
             ),
           if (error != null)
             Padding(
@@ -809,11 +855,11 @@ class _CompleteGoalState extends State<_CompleteGoal> {
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: Text(tr('Cancel')),
       ),
       FilledButton(
         onPressed: busy ? null : save,
-        child: Text(record ? 'Review expense' : 'Review completion'),
+        child: Text(record ? tr('Review expense') : tr('Review completion')),
       ),
     ],
   );

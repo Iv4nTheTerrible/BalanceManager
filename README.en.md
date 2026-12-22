@@ -8,7 +8,9 @@ the current balance until you confirm them. The app starts in Japanese. To switc
 
 ## [Try the browser demo ↗](https://iv4ntheterrible.github.io/BalanceManager/)
 
-No installation or sign-in needed. Add expenses, confirm the phone bill, compare spending averages and explore monthly reports. Changes stay in this tab and reset on refresh. Choose **English** at the top of the preview to switch languages.
+**The browser demo includes only some features of the full app.** Run the app locally to try all features, including transfers between accounts and savings goals.
+
+No installation or sign-in needed for the browser demo. Add expenses, confirm the phone bill, compare spending averages and explore monthly reports. Changes stay in this tab and reset on refresh. Choose **English** at the top of the preview to switch languages.
 
 **Try adding the prefilled ¥900 lunch.** The daily average over the last 30 days rises by ¥30.
 

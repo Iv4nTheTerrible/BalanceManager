@@ -615,6 +615,25 @@ class WebPageTests(unittest.TestCase):
 
 
 class ExhibitTests(unittest.TestCase):
+    @patch("web_app.ledger_today", return_value="2026-12-22")
+    @patch("database.ledger_today", return_value="2026-12-22")
+    def test_demo_average_windows(self, database_clock, api_clock):
+        from demo import demo_ledger
+
+        with demo_ledger() as path, TestClient(create_app(path, demo=True)) as client:
+            def averages(period):
+                return client.get("/api/reports/averages", params={"period": period}).json()
+
+            results = [averages(period) for period in ("30d", "3", "6", "12", "all")]
+            self.assertEqual(results[0]["total"], "12900")
+            self.assertEqual(results[-1]["total"], "378000")
+            for field in ("daily", "weekly", "monthly"):
+                self.assertEqual(len({r[field] for r in results}), 5)
+            with closing(database.connect_web_database(path)) as db:
+                cash = database.get_web_accounts(db)[0][0]
+                database.insert_transaction(db, "expense", 900, "昼食", database.ledger_today(), cash)
+            self.assertEqual(int(averages("30d")["daily"]), int(results[0]["daily"]) + 30)
+
     def test_demo_phone_bill(self):
         from demo import demo_ledger
 

@@ -6,7 +6,13 @@ BalanceManager is a school project built with Flutter Web, FastAPI and SQLite.
 It tracks spending in Japanese yen and keeps upcoming payments separate from
 the current balance until you confirm them. The app starts in Japanese. To switch to English, open 設定 and choose English under 言語 / Language.
 
-## Demo
+## [Try the browser demo ↗](https://iv4ntheterrible.github.io/BalanceManager/)
+
+No installation or sign-in needed. Add expenses, confirm the phone bill, compare spending averages and explore monthly reports. Changes stay in this tab and reset on refresh. Choose **English** at the top of the preview to switch languages.
+
+**Try adding the prefilled ¥900 lunch.** The daily average over the last 30 days rises by ¥30.
+
+## Full app demo
 
 <p>
   <img src="docs/images/home.png" width="310" alt="Home with the remaining balance">
@@ -14,6 +20,8 @@ the current balance until you confirm them. The app starts in Japanese. To switc
 </p>
 
 The demo starts with ¥27,000 left after lunch, train fare and books. Confirm the pending ¥3,000 phone bill to bring the balance to ¥24,000. The monthly and annual pie charts group expenses by memo and combine all but the five largest groups into one slice. Transfers and pending payments are excluded.
+
+The demo includes 15 previous months of part-time pay and expenses. In Reports, switch the expense average between 30 days, 3 months, 6 months, a year and all history.
 
 Follow [Run locally](#run-locally) to install dependencies and build Flutter Web. Skip the `python -m database` step and replace the final `python -m uvicorn` command with:
 

@@ -397,6 +397,16 @@ class _LedgerScreenState extends State<LedgerScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        FutureBuilder<Ledger>(
+                          future: ledger,
+                          builder: (context, state) => state.data?.demo == true
+                              ? Chip(
+                                  label: Text(
+                                    isJapanese ? 'デモ用データ' : 'Demo data',
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                         toggle,
                       ],
                     );

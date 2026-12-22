@@ -101,7 +101,8 @@ class Transaction {
 
 class Ledger {
   Ledger(Map<String, dynamic> data)
-    : balance = data['balance'] as String,
+    : demo = data['demo'] == true,
+      balance = data['balance'] as String,
       today = data['today'] as String,
       allAccounts = (data['accounts'] as List)
           .cast<Map<String, dynamic>>()
@@ -113,6 +114,7 @@ class Ledger {
           .toList();
 
   final String balance;
+  final bool demo;
   final String today;
   final List<Account> allAccounts;
   late final accounts = allAccounts.where((a) => a.active).toList();
@@ -151,7 +153,11 @@ class MonthReport {
 
 class LedgerReport {
   LedgerReport(Map<String, dynamic> data)
-    : year = data['year'] as int,
+    : spending = [
+        for (final row in data['spending_by_memo'] ?? [])
+          (memo: row['memo'] as String?, amount: row['amount'] as String),
+      ],
+      year = data['year'] as int,
       month = data['month'] as int?,
       currentYear = data['current_year'] as int,
       currentMonth = data['current_month'] as int,
@@ -169,6 +175,7 @@ class LedgerReport {
 
   final int year;
   final int? month;
+  final List<({String? memo, String amount})> spending;
   final int currentYear;
   final int currentMonth;
   final DateTime through;

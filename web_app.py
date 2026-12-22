@@ -249,7 +249,7 @@ class FlutterFiles(StaticFiles):
         return response
 
 
-def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DIRECTORY):
+def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DIRECTORY, *, demo=False):
     @asynccontextmanager
     async def lifespan(app):
         try:
@@ -284,6 +284,7 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
             rows = get_transactions(connection, limit=-1 if history else 10, deleted=scope, details=True)
             groups = payments.breakdown(connection)
             payload = {
+                **({"demo": True} if demo else {}),
                 "balance": str(get_total_balance(connection)),
                 "today": ledger_today(),
                 "accounts": account_details(connection),
@@ -303,6 +304,11 @@ def create_app(database_path=WEB_DATABASE_PATH, flutter_directory=FLUTTER_WEB_DI
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
 
+        spending = sorted(report.pop("spending_by_memo").items(), key=lambda pair: (-pair[1], pair[0]))
+        report["spending_by_memo"] = [{"memo": memo, "amount": str(amount)} for memo, amount in spending[:5]]
+        if len(spending) > 5:
+            remainder = sum(amount for _, amount in spending[5:])
+            report["spending_by_memo"].append({"memo": None, "amount": str(remainder)})
         report["opening_balance"] = str(report["opening_balance"])
         report["closing_balance"] = str(report["closing_balance"])
         report["totals"] = {key: str(value) for key, value in report["totals"].items()}

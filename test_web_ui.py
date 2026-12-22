@@ -612,3 +612,62 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(self.client.post(path + "/cancel").status_code, 204)
         self.assertEqual(self.client.post(path + "/confirm", json={}).status_code, 409)
         self.assertEqual(self.client.get("/api/upcoming").json()["items"], items[1:])
+
+
+class ExhibitTests(unittest.TestCase):
+    def test_demo_phone_bill(self):
+        from demo import demo_ledger
+
+        with demo_ledger() as path, TestClient(create_app(path, demo=True)) as client:
+            item, = client.get("/api/upcoming").json()["items"]
+            self.assertEqual(item["description"], "携帯料金")
+            result = client.post(f'/api/upcoming/{item["uuid"]}/confirm', json={
+                "amount": str(item["expected_amount"]), "account_id": str(item["account_id"]),
+            })
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(client.get("/api/dashboard").json()["balance"], "24000")
+
+    def test_demo_restarts_with_panel_values(self):
+        from demo import demo_ledger
+
+        for _ in range(2):
+            with demo_ledger() as path:
+                with TestClient(create_app(path, demo=True)) as client:
+                    dashboard = client.get("/api/dashboard").json()
+                    self.assertTrue(dashboard["demo"])
+                    self.assertEqual(dashboard["balance"], "27000")
+                    with closing(database.connect_web_database(path)) as db:
+                        cash = database.get_web_accounts(db)[0][0]
+                        database.insert_transaction(db, "expense", 500, "昼食", database.ledger_today(), cash)
+                    report = client.get("/api/reports").json()
+                    self.assertEqual(report["totals"]["outflow"], "3500")
+                    self.assertEqual(report["spending_by_memo"], [
+                        {"memo": "書籍", "amount": "1800"},
+                        {"memo": "昼食", "amount": "1300"},
+                        {"memo": "電車代", "amount": "400"},
+                    ])
+            self.assertFalse(path.exists())
+
+    @patch("database.ledger_today", return_value="2026-12-18")
+    def test_period_expenses_only_and_remainder(self, clock):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.db"
+            database.initialize_web_database(30000, path)
+            with closing(database.connect_web_database(path)) as db:
+                cash = database.get_web_accounts(db)[0][0]
+                database.insert_account(db, "Bank", 0)
+                bank = next(row[0] for row in database.get_web_accounts(db) if row[0] != cash)
+                today = database.ledger_today()
+                database.insert_transaction(db, "transfer", 500, "", today, cash, bank)
+                database.insert_transaction(db, "income", 700, "", today, cash)
+                deleted = database.insert_transaction(db, "expense", 100, "", today, cash)
+                database.delete_transaction_by_id(db, deleted)
+                database.insert_transaction(db, "expense", 50, "", "2026-11-12", cash)
+                for i in range(1, 8):
+                    database.insert_transaction(db, "expense", i, str(i), today, cash)
+            with TestClient(create_app(path)) as client:
+                rows = client.get("/api/reports?year=2026&month=12").json()["spending_by_memo"]
+                self.assertEqual(rows[-1], {"memo": None, "amount": "3"})
+                self.assertEqual(sum(int(row["amount"]) for row in rows), 28)
+                annual = client.get("/api/reports?year=2026").json()
+                self.assertEqual(sum(int(row["amount"]) for row in annual["spending_by_memo"]), 78)

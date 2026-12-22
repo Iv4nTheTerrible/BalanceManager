@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'language.dart';
 import 'package:flutter/material.dart';
 
@@ -178,6 +179,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
           const SizedBox(height: 16),
           SummaryFigures(data: data),
+          SpendingChart(entries: data.spending),
           ExpenseAverages(
             api: widget.api,
             key: ValueKey(widget.ledgerRevision),
@@ -378,4 +380,148 @@ class _AverageState extends State<ExpenseAverages> {
       ),
     );
   }
+}
+
+class SpendingChart extends StatelessWidget {
+  const SpendingChart({super.key, required this.entries});
+  final List<({String? memo, String amount})> entries;
+  static const colors = [
+    Color(0xff3476d4),
+    Color(0xff099988),
+    Color(0xffed9840),
+    Color(0xff9062cb),
+    Color(0xffdb536b),
+    Color(0xff8291a5),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final amounts = entries.map((e) => double.parse(e.amount)).toList();
+    final total = amounts.fold<double>(0, (a, b) => a + b);
+    final fractions = [
+      if (total > 0)
+        for (final a in amounts) a / total,
+    ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isJapanese ? '支出の内訳（メモ別）' : 'Spending by memo',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            if (total == 0)
+              Text(
+                isJapanese ? 'この期間の支出はありません。' : 'No spending in this period.',
+              )
+            else
+              LayoutBuilder(
+                builder: (context, box) {
+                  final wide = box.maxWidth >= 450;
+                  final chart = CustomPaint(
+                    size: Size.square(wide ? 144 : 116),
+                    painter: _SpendingPie(fractions, theme.colorScheme.surface),
+                  );
+                  final legend = Column(
+                    children: [
+                      for (final (i, entry) in entries.indexed)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Row(
+                            children: [
+                              Icon(Icons.circle, size: 13, color: colors[i]),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  switch (entry.memo) {
+                                    null =>
+                                      isJapanese
+                                          ? 'その他（6位以下）'
+                                          : 'Remaining memos',
+                                    '' => isJapanese ? 'メモなし' : 'No memo',
+                                    final label => label,
+                                  },
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                yen(entry.amount),
+                                style: theme.textTheme.labelLarge,
+                              ),
+                              SizedBox(
+                                width: 60,
+                                child: Text(
+                                  '${(fractions[i] * 100).toStringAsFixed(1)}%',
+                                  textAlign: TextAlign.end,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                  return wide
+                      ? Row(
+                          children: [
+                            chart,
+                            const SizedBox(width: 28),
+                            Expanded(child: legend),
+                          ],
+                        )
+                      : Column(
+                          children: [chart, const SizedBox(height: 10), legend],
+                        );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpendingPie extends CustomPainter {
+  _SpendingPie(this.fractions, this.divider);
+  final List<double> fractions;
+  final Color divider;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    var angle = -math.pi / 2;
+    for (final (i, fraction) in fractions.indexed) {
+      final sweep = 2 * math.pi * fraction;
+      canvas.drawArc(
+        bounds,
+        angle,
+        sweep,
+        true,
+        Paint()..color = SpendingChart.colors[i],
+      );
+      if (fractions.length > 1) {
+        canvas.drawArc(
+          bounds,
+          angle,
+          sweep,
+          true,
+          Paint()
+            ..color = divider
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
+      angle += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SpendingPie old) =>
+      old.fractions != fractions || old.divider != divider;
 }

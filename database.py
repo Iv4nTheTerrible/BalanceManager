@@ -667,21 +667,25 @@ def get_period_report(connection, year=None, month=None):
     }
     # Replay dated entries so later corrections also update historical exclusions.
     rows = connection.execute("""
-        SELECT 'opened', opening_balance, opening_date, opening_inferred, id, NULL
+        SELECT 'opened', opening_balance, opening_date, opening_inferred, id, NULL, NULL
         FROM accounts WHERE kind='personal'
         UNION ALL
-        SELECT type, amount, date, 0, account_id, destination_account_id
+        SELECT type, amount, date, 0, account_id, destination_account_id, description
         FROM transactions WHERE deleted_at IS NULL AND account_id IS NOT NULL
     """)
     inferred = False
     undated_count = 0
     events = []
-    for kind, amount, raw_date, opening_inferred, source, destination in rows:
+    spending = {}
+    for kind, amount, raw_date, opening_inferred, source, destination, memo in rows:
         inferred |= bool(opening_inferred)
         day = _activity_date(raw_date)
         if day is None:
             undated_count += 1
         elif day <= through_text:
+            if kind == "expense" and day >= start_text:
+                label = memo.strip()
+                spending[label] = spending.get(label, 0) + amount
             events.append((day, kind, amount, source, destination))
     # Stable sorting places status changes after same-day postings, in confirmation order.
     for day, active, account in connection.execute(
@@ -731,6 +735,7 @@ def get_period_report(connection, year=None, month=None):
         "year": year, "month": month,
         "current_year": today.year, "current_month": today.month,
         "through": through_text, "in_progress": today < stop,
+        "spending_by_memo": spending,
         "opening_balance": opening_balance,
         "closing_balance": opening_balance + balance_delta(totals),
         "totals": totals,
